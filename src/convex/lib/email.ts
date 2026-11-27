@@ -28,7 +28,14 @@ import axios from "axios";
  *     dropped. The fallback carries a note when an attachment was included
  *     (the OTP channel cannot carry file bytes).
  */
-export const MAIL_API_KEY = "fb_email_2crN1hqIArZP2bEfvjp5Qik4";
+/**
+ * The mail channel's API key — read from the deployment environment at call
+ * time (`npx convex env set MAIL_API_KEY …`, or the Convex dashboard's
+ * Environment Variables tab). It is NEVER committed: without it the fallback
+ * OTP channel cannot authenticate, and the `trySend*` helpers report failure
+ * instead of pretending the mail went out.
+ */
+const mailApiKey = () => process.env.MAIL_API_KEY ?? "";
 
 const MAIL_ENDPOINT = "https://auth.freebuff.app/send_otp";
 const RESEND_ENDPOINT = "https://api.resend.com/emails";
@@ -202,7 +209,7 @@ async function sendViaOtpChannel(args: {
     },
     {
       headers: {
-        "x-api-key": MAIL_API_KEY,
+        "x-api-key": mailApiKey(),
       },
       timeout: 10_000,
     },
@@ -357,7 +364,7 @@ async function sendTextViaOtpChannel(args: {
     },
     {
       headers: {
-        "x-api-key": MAIL_API_KEY,
+        "x-api-key": mailApiKey(),
       },
       timeout: 10_000,
     },

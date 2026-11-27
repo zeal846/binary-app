@@ -188,6 +188,7 @@ const schema = defineSchema(
       mode: v.optional(modeValidator), // how this trade was executed: auto (non-physical) or manual (physical click)
       entryPrice: v.optional(v.number()), // gold price at entry — the strike the live feed settles against
       entryVolatility: v.optional(v.number()), // live ATR volatility ratio at open — for regime analytics
+      exitPrice: v.optional(v.number()), // server-fetched close price at settlement (real-time feeds)
       status: tradeStatusValidator,
       result: v.number(), // net profit: +amount*payout/100 on win, -amount on loss
       openedAt: v.number(),
@@ -197,6 +198,20 @@ const schema = defineSchema(
       .index("by_user", ["userId"])
       .index("by_user_status", ["userId", "status"])
       .index("by_account", ["accountId"]),
+
+    // Server-owned settlement ledger — the ONLY source of a trade's outcome.
+    // The client never supplies `won`: real-time feeds settle against a
+    // server-captured strike (`serverEntryPrice`) plus a server-fetched close
+    // price, and the synthetic feed settles against `seed`, drawn randomly by
+    // the server at placement. Internal only — no public query returns these
+    // rows, so a client can neither read nor choose the outcome.
+    tradeSettlements: defineTable({
+      tradeId: v.id("trades"),
+      userId: v.id("users"),
+      seed: v.number(), // server-drawn outcome seed (synthetic feed)
+      serverEntryPrice: v.optional(v.number()), // server-captured strike (live/demo)
+      capturedAt: v.optional(v.number()),
+    }).index("by_trade", ["tradeId"]),
 
     // Audit log of the AI agent votes that produced a signal.
     signals: defineTable({

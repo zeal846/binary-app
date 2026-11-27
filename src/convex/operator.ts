@@ -33,10 +33,31 @@ import type { Id } from "./_generated/dataModel";
  * the operator server-side before touching any subscriber row.
  */
 
-/** Default operator credentials — seeded into the backend, never rendered. */
+/**
+ * Read a deployment secret or fail loudly. Secrets live in the Convex
+ * deployment environment (Convex dashboard → Settings → Environment
+ * Variables, or `npx convex env set NAME …`) — never in the repository.
+ */
+function requiredSecret(name: string): string {
+  const value = process.env[name];
+  if (!value) {
+    throw new Error(
+      `${name} is not configured on this deployment. Set it in the Convex environment (npx convex env set ${name} …).`,
+    );
+  }
+  return value;
+}
+
+/**
+ * Default operator identity — seeded into the backend, never rendered.
+ * The passphrase is the deployment secret `OPERATOR_PASSPHRASE`, read at use
+ * time so no credential ever lives in the source tree.
+ */
 export const OPERATOR_DEFAULTS = {
   email: "shcstechy@gmail.com",
-  passphrase: "Gizzard8-Unchanged-Lumber-Refurnish-Copartner",
+  get passphrase(): string {
+    return requiredSecret("OPERATOR_PASSPHRASE");
+  },
 } as const;
 
 /**
@@ -49,10 +70,12 @@ const OPERATOR_LEGACY_EMAIL = "shscsavvy@gmail.com";
 
 /**
  * Hidden passphrase for "Continue as guest" — must be entered before the
- * guest button is clickable. Stored AES-256-GCM encrypted in the backend.
- * The operator enters this phrase to prove they know the guest-access secret.
+ * guest button is clickable. The deployment secret `GUEST_PASSPHRASE`,
+ * stored AES-256-GCM encrypted in the backend. The operator enters this
+ * phrase to prove they know the guest-access secret.
  */
-export const GUEST_PASSPHRASE_SECRET = "Sakeem-Haksak-Consultancy-Services";
+export const guestPassphraseSecret = (): string =>
+  requiredSecret("GUEST_PASSPHRASE");
 
 export const OPERATOR_PASSCODE_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -154,7 +177,7 @@ export async function verifyGuestPassphrase(
   if (!doc.guestPassphraseEncrypted) {
     // No passphrase configured yet — fall back to the hardcoded secret
     // (first-run bootstrap).
-    return safeEqual(passphrase, GUEST_PASSPHRASE_SECRET);
+    return safeEqual(passphrase, guestPassphraseSecret());
   }
   try {
     const stored = await decryptSecret(doc.guestPassphraseEncrypted);
@@ -313,7 +336,7 @@ async function ensureOperatorDoc(ctx: MutationCtx) {
     // Seed the hidden guest passphrase for existing rows that don't have it.
     if (!existing.guestPassphraseEncrypted) {
       patch.guestPassphraseEncrypted = await encryptSecret(
-        GUEST_PASSPHRASE_SECRET,
+        guestPassphraseSecret(),
       );
     }
     if (Object.keys(patch).length > 0) {
@@ -344,7 +367,7 @@ async function ensureOperatorDoc(ctx: MutationCtx) {
     whatsappChatUrlEncrypted: await encryptSecret(WHATSAPP_CHAT_URL_DEFAULT),
     // Hidden passphrase for "Continue as guest" — a secret phrase that must
     // be entered before the guest button is clickable. Stored AES-256-GCM.
-    guestPassphraseEncrypted: await encryptSecret(GUEST_PASSPHRASE_SECRET),
+    guestPassphraseEncrypted: await encryptSecret(guestPassphraseSecret()),
     updatedAt: Date.now(),
   });
   const doc = await ctx.db.get(id);

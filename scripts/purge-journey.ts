@@ -18,7 +18,7 @@ const URL = process.env.JOURNEY_CONVEX_URL ?? "https://proper-sheep-175.convex.c
 const OPERATOR_EMAIL = process.env.JOURNEY_OPERATOR_EMAIL ?? "shcstechy@gmail.com";
 const OPERATOR_PASSPHRASE =
   process.env.JOURNEY_OPERATOR_PASSPHRASE ??
-  "Gizzard8-Unchanged-Lumber-Refurnish-Copartner";
+  (process.env.OPERATOR_PASSPHRASE ?? "");
 
 const client = new ConvexClient(URL);
 

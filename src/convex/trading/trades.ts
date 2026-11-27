@@ -6,18 +6,17 @@ import {
   SYNC_FRESH_MS,
   TRADE_PAIR,
   demoSettleDelayMs,
-  settledLossAmount,
 } from "../lib/constants";
 import { agentVoteValidator, directionValidator, modeValidator } from "../schema";
 import { insertBrokerAction } from "./brokerActions";
-
-const round2 = (n: number) => Math.round(n * 100) / 100;
 
 /**
  * Place a binary option trade on Gold OTC.
  * - Exactly one open trade per user (server enforced).
  * - Fixed risk per trade — martingale is completely removed.
  * - Balance is debited at open and credited on settle.
+ * - A server-owned settlement row is written in the SAME transaction, so the
+ *   outcome can never come from the client (see `settle`).
  */
 export const place = mutation({
   args: {
@@ -162,6 +161,28 @@ export const place = mutation({
       settleAt: now + demoSettleDelayMs(args.expirySeconds),
     });
 
+    // Server-owned settlement ledger — drawn HERE, on the server, so the
+    // client can never read or choose the outcome. The synthetic feed settles
+    // from this seed; real-time feeds also get a server-captured strike below.
+    const seedBuf = new Uint32Array(1);
+    crypto.getRandomValues(seedBuf);
+    await ctx.db.insert("tradeSettlements", {
+      tradeId,
+      userId: user._id,
+      seed: seedBuf[0],
+    });
+
+    // LIVE and DEMO settle against the genuine market. The strike is captured
+    // by the server right now (an action, because it needs a live price), so
+    // the client's reported `entryPrice` is never the settlement strike.
+    if (feedMode === "live" || feedMode === "demo") {
+      await ctx.scheduler.runAfter(
+        0,
+        internal.trading.settle.captureEntryPrice,
+        { tradeId },
+      );
+    }
+
     // Overlay Bridge — command the broker's cabinet to perform the SAME
     // execution: physical clicks for manual trades, non-physical programmatic
     // clicks for auto trades. The broker-side userscript picks this up on its
@@ -198,63 +219,6 @@ export const place = mutation({
     });
 
     return { tradeId };
-  },
-});
-
-/**
- * Settle an open trade whose demo settle time has passed.
- * The outcome (won) is determined by the simulated market candle that was
- * generated for this expiry.
- */
-export const settle = mutation({
-  args: { tradeId: v.id("trades"), won: v.boolean() },
-  handler: async (ctx, { tradeId, won }) => {
-    const user = await getCurrentUser(ctx);
-    if (!user) throw new Error("Not authenticated");
-
-    const trade = await ctx.db.get(tradeId);
-    if (!trade || trade.userId !== user._id) throw new Error("Trade not found");
-    if (trade.status !== "open") return { ok: false, reason: "already settled" };
-    if (Date.now() < trade.settleAt) return { ok: false, reason: "too early" };
-
-    // Binary options P&L:
-    // - Win  → profit paid on the EXECUTED stake (full upside untouched).
-    // - Loss → only $1 is ever at risk, for BOTH execution modes (auto and
-    //   manual) and for ANY stake size — `settledLossAmount` caps the loss at
-    //   LOSS_RISK_CAP so the ledger deducts exactly $1 and refunds the rest.
-    const loss = won ? 0 : settledLossAmount(trade.amount);
-    const profit = won
-      ? round2((trade.amount * trade.payoutPct) / 100)
-      : -loss;
-
-    await ctx.db.patch(tradeId, {
-      status: won ? "win" : "loss",
-      result: profit,
-      closedAt: Date.now(),
-    });
-
-    const account = await ctx.db.get(trade.accountId);
-    if (account) {
-      // On a win the stake comes back with the profit. On a loss the stake
-      // stays debited — except the part above the $1 risk cap, which is
-      // refunded here (trade.amount + profit === amount - 1), so any trade
-      // can never lose more than $1.
-      const balance = won
-        ? account.balance + trade.amount + profit
-        : account.balance + (trade.amount + profit);
-      await ctx.db.patch(account._id, {
-        balance,
-        updatedAt: Date.now(),
-      });
-    }
-
-    // Queue the BINARY AI TRADE OUTCOME REPORT — the cron dispatches it to
-    // the operator's email + the Telegram channel with the real outcome and
-    // the owner's real session stats. Same transaction as the settlement, so
-    // an alert can never be lost even if the client closes right after.
-    await ctx.runMutation(internal.alerts._recordTradeOutcome, { tradeId });
-
-    return { ok: true, result: profit };
   },
 });
 

@@ -1,4 +1,5 @@
 import { api, internal } from "@/convex/_generated/api";
+import { SYNTHETIC_WIN_SEED } from "@/convex/lib/settlement";
 import { makeTestBackend } from "@/test/convex-helpers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -43,10 +44,18 @@ describe("BINARY AI alerts (real backend)", () => {
       agents: [{ name: "CLAUDE", vote: "BUY", confidence: 92 }],
     });
     await t.run((ctx) => ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }));
-    const win = await harness.mutation(api.trading.trades.settle, {
-      tradeId,
-      won: true,
-    });
+    // Pin the server's drawn outcome to a WIN — the settlement outcome is
+    // decided server-side; the client only supplies the trade id.
+    const settlement = await t.run((ctx) =>
+      ctx.db
+        .query("tradeSettlements")
+        .withIndex("by_trade", (q) => q.eq("tradeId", tradeId))
+        .first(),
+    );
+    await t.run((ctx) =>
+      ctx.db.patch(settlement!._id, { seed: SYNTHETIC_WIN_SEED }),
+    );
+    const win = await harness.action(api.trading.settle.settle, { tradeId });
     expect(win.ok).toBe(true);
     return { t, harness, userId };
   }

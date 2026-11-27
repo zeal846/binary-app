@@ -532,7 +532,7 @@ describe("Auth operator-only guest access", () => {
 
     // Enter and verify the hidden passphrase first.
     const passphraseInput = screen.getByPlaceholderText("Enter access passphrase");
-    fireEvent.change(passphraseInput, { target: { value: "Sakeem-Haksak-Consultancy-Services" } });
+    fireEvent.change(passphraseInput, { target: { value: (process.env.GUEST_PASSPHRASE ?? "") } });
     fireEvent.click(screen.getByRole("button", { name: /verify passphrase/i }));
     await waitFor(() => expect(verifyGuestPassphraseMock).toHaveBeenCalled());
     await waitFor(() => expect(guestBtn).not.toBeDisabled());

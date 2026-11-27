@@ -15,4 +15,4 @@ export const E2E_OPERATOR_EMAIL =
   process.env.E2E_OPERATOR_EMAIL ?? "shcstechy@gmail.com";
 export const E2E_OPERATOR_PASSPHRASE =
   process.env.E2E_OPERATOR_PASSPHRASE ??
-  "Gizzard8-Unchanged-Lumber-Refurnish-Copartner";
+  (process.env.OPERATOR_PASSPHRASE ?? "");

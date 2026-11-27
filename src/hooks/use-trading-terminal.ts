@@ -18,7 +18,6 @@ import {
   demoSettleDelayMs,
   resolveConfidenceGate,
   resolveMaxDissent,
-  settledLossAmount,
 } from "@/convex/lib/constants";
 import type { BrokerId, ScanMode, TimeframeId } from "@/convex/lib/constants";
 import { api } from "@/convex/_generated/api";
@@ -78,7 +77,6 @@ import {
 } from "@/lib/terminal-stats";
 import {
   STRATEGIES,
-  decideBinaryOutcome,
   payoutForTimeframeIndex,
 } from "@/lib/trading-utils";
 import type { Direction, StrategyId } from "@/lib/trading-utils";
@@ -131,7 +129,9 @@ export function useTradingTerminal() {
     api.subscriptions.checkSubscriptionAccess,
     user?.email ? { email: user.email } : "skip",
   );
-  const settle = useMutation(api.trading.trades.settle);
+  // Settlement is an ACTION: the server fetches/derives the outcome itself and
+  // only the trade id is sent — the client can never name a result.
+  const settle = useAction(api.trading.settle.settle);
   const routeToBroker = useMutation(api.trading.tradeRoutes.route);
   // Overlay Bridge command dispatch — writes a pending broker action the
   // broker-side userscript executes on the cabinet (asset/timeframe sync).
@@ -1759,31 +1759,35 @@ export function useTradingTerminal() {
         if (feedModeRef.current === "live" || feedModeRef.current === "demo") {
           await pollLiveGold();
         }
-        const live =
-          feedModeRef.current === "live" || feedModeRef.current === "demo";
         const bias =
           biasRef.current && biasRef.current.tradeId === open._id
             ? biasRef.current
             : { direction: open.direction, confidence: open.confidence };
-        const candle = m.next(bias);
+        m.next(bias);
         biasRef.current = null;
         setCandles(m.history.slice());
-        const won = decideBinaryOutcome({
-          live,
-          direction: open.direction,
-          entryPrice: open.entryPrice,
-          outcomeOpen: candle.open,
-          outcomeClose: candle.close,
-        });
-        // $1 loss rule for AUTOMATIC executions: the trade may run with a
-        // stake above $1, but a LOSS only ever costs $1 (manual physical
-        // clicks keep the full-stake loss — they mirror the broker cabinet).
-        // The backend `settle` mutation applies the identical rule, so the
-        // ledger, toast and history can never disagree.
-        const lost = won ? 0 : settledLossAmount(open.amount, open.mode);
-        const result = won
-          ? round2((open.amount * open.payoutPct) / 100)
-          : -lost;
+        // The SERVER decides the outcome — the client never names it. Live and
+        // demo settle against a server-fetched close price vs a strike the
+        // server captured at open; the synthetic feed settles from a seed the
+        // server drew at placement. If the server cannot verify yet (price or
+        // strike unavailable), the trade stays open and this loop retries on
+        // the next tick instead of guessing.
+        let settled: { won: boolean; result: number };
+        try {
+          const res = await settle({ tradeId: open._id });
+          if (!res.ok) {
+            if (res.reason !== "already settled" && res.reason !== "too early") {
+              console.warn(`Settlement deferred: ${res.reason}`);
+            }
+            return;
+          }
+          settled = { won: res.won, result: res.result };
+        } catch (e) {
+          console.error("Settle failed", e);
+          return;
+        }
+        const { won, result } = settled;
+        const lost = won ? 0 : Math.abs(result);
         setLastResult({
           won,
           profit: result,
@@ -1792,11 +1796,6 @@ export function useTradingTerminal() {
           at: t,
           pair: open.pair,
         });
-        try {
-          await settle({ tradeId: open._id, won });
-        } catch (e) {
-          console.error("Settle failed", e);
-        }
         // Outcome chime — rising triad on a win, descending pair on a loss.
         if (alertsEnabledRef.current) {
           if (won) playWinSound();

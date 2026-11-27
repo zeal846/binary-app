@@ -34,7 +34,7 @@ describe("Terminal operator gate (real backend)", () => {
     expect(doc?.email).toBe(OPERATOR_DEFAULTS.email);
     // The stored passphrase is encrypted — `<iv hex>.<cipher hex>`.
     expect(doc?.passphraseEncrypted).toMatch(/^[0-9a-f]+\.[0-9a-f]+$/);
-    expect(doc?.passphraseEncrypted).not.toContain("Gizzard8");
+    expect(doc?.passphraseEncrypted).not.toContain(OPERATOR_DEFAULTS.passphrase);
     expect(doc?.passphraseEncrypted).not.toContain(OPERATOR_DEFAULTS.passphrase);
   });
 

@@ -14,7 +14,7 @@ import { api } from "@/convex/_generated/api";
 
 const URL = process.env.JOURNEY_CONVEX_URL ?? "https://proper-sheep-175.convex.cloud";
 const OPERATOR_EMAIL = "shcstechy@gmail.com";
-const OPERATOR_PASSPHRASE = "Gizzard8-Unchanged-Lumber-Refurnish-Copartner";
+const OPERATOR_PASSPHRASE = (process.env.OPERATOR_PASSPHRASE ?? "");
 const EMAIL = "journey.test@binary.ai";
 const NAME = "Journey Test User";
 

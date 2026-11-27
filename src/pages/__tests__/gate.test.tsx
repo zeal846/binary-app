@@ -65,7 +65,7 @@ const {
   requestPassCodeMock: vi.fn().mockResolvedValue({ sent: true }),
   revealPassphraseMock: vi
     .fn()
-    .mockResolvedValue({ passphrase: "Gizzard8-Unchanged-Lumber-Refurnish-Copartner" }),
+    .mockResolvedValue({ passphrase: (process.env.OPERATOR_PASSPHRASE ?? "") }),
   changePassphraseMock: vi.fn().mockResolvedValue({ ok: true }),
   verifySecondPassphraseMock: vi.fn().mockResolvedValue({ ok: true }),
   validateSubscriberMock: vi.fn().mockResolvedValue({ ok: false }),
@@ -341,7 +341,7 @@ describe("Gate terminal operator unlock", () => {
     });
     fireEvent.change(
       screen.getByPlaceholderText("Terminal operator passphrase"),
-      { target: { value: "Gizzard8-Unchanged-Lumber-Refurnish-Copartner" } },
+      { target: { value: (process.env.OPERATOR_PASSPHRASE ?? "") } },
     );
     fireEvent.click(screen.getByRole("button", { name: /unlock terminal/i }));
 
@@ -731,7 +731,7 @@ describe("Gate forgot-passphrase (dynamic pass code)", () => {
       });
     });
     expect(
-      await screen.findByDisplayValue("Gizzard8-Unchanged-Lumber-Refurnish-Copartner"),
+      await screen.findByDisplayValue((process.env.OPERATOR_PASSPHRASE ?? "")),
     ).toBeInTheDocument();
   });
 

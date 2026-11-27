@@ -1,13 +1,19 @@
 import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import {
+  SYNTHETIC_LOSS_SEED,
+  SYNTHETIC_WIN_SEED,
+} from "@/convex/lib/settlement";
 import { makeTestBackend } from "@/test/convex-helpers";
 import { describe, expect, it } from "vitest";
 
 /**
  * REAL trading-trades tests — run against an actual in-memory Convex backend
  * (real schema, real indexes, real function modules). No mocks: these call the
- * genuine mutations/queries, including the auth gate. They prove the
+ * genuine mutations/queries/actions, including the auth gate. They prove the
  * server-side "one trade at a time" guarantee that BOTH execution modes
- * (manual physical clicks and auto non-physical calls) rely on.
+ * (manual physical clicks and auto non-physical calls) rely on, and that the
+ * SETTLEMENT OUTCOME is decided by the server, never supplied by the client.
  */
 describe("Trading trades (real backend)", () => {
   async function seedDemo() {
@@ -22,6 +28,30 @@ describe("Trading trades (real backend)", () => {
     );
     const demo = rows.find((r) => r.accountType === "demo")!;
     return { t, harness, userId, demo };
+  }
+
+  /**
+   * Arrange a known outcome on the SERVER's own ledger. The synthetic feed
+   * settles from the seed the server drew at placement; pinning that seed is
+   * test arrangement of server state, not a client-supplied result.
+   */
+  async function forceOutcome(
+    t: ReturnType<typeof makeTestBackend>["t"],
+    tradeId: Id<"trades">,
+    won: boolean,
+  ) {
+    const row = await t.run((ctx) =>
+      ctx.db
+        .query("tradeSettlements")
+        .withIndex("by_trade", (q) => q.eq("tradeId", tradeId))
+        .first(),
+    );
+    if (!row) throw new Error("server settlement row missing");
+    await t.run((ctx) =>
+      ctx.db.patch(row._id, {
+        seed: won ? SYNTHETIC_WIN_SEED : SYNTHETIC_LOSS_SEED,
+      }),
+    );
   }
 
   it("place debits the account and opens exactly one trade + signal row", async () => {
@@ -60,6 +90,16 @@ describe("Trading trades (real backend)", () => {
     expect(trades[0].dissent).toBe(15);
     // The live volatility ratio at open is recorded for regime analytics.
     expect(trades[0].entryVolatility).toBe(1.4);
+
+    // The server wrote its own settlement ledger in the same transaction.
+    const settlement = await t.run((ctx) =>
+      ctx.db
+        .query("tradeSettlements")
+        .withIndex("by_trade", (q) => q.eq("tradeId", res.tradeId))
+        .first(),
+    );
+    expect(settlement).not.toBeNull();
+    expect(typeof settlement?.seed).toBe("number");
 
     const signals = await t.run((ctx) =>
       ctx.db
@@ -112,15 +152,14 @@ describe("Trading trades (real backend)", () => {
     });
 
     // Make the trade due (the demo accelerator delays settle; force the clock).
-    await t.run((ctx) =>
-      ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }),
-    );
+    await t.run((ctx) => ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }));
+    await forceOutcome(t, tradeId, true);
 
-    const win = await harness.mutation(api.trading.trades.settle, {
-      tradeId,
-      won: true,
-    });
+    // The client sends ONLY the trade id — the server decides the outcome.
+    const win = await harness.action(api.trading.settle.settle, { tradeId });
     expect(win.ok).toBe(true);
+    if (!win.ok) throw new Error(win.reason);
+    expect(win.won).toBe(true);
     expect(win.result).toBe(85); // 100 * 85% = 85
 
     const afterWin = await t.run((ctx) => ctx.db.get(demo._id));
@@ -145,13 +184,13 @@ describe("Trading trades (real backend)", () => {
       mode: "auto",
     });
     await t.run((ctx) => ctx.db.patch(lossId, { settleAt: Date.now() - 1 }));
+    await forceOutcome(t, lossId, false);
 
     const beforeLoss = await t.run((ctx) => ctx.db.get(demo._id));
-    const loss = await harness.mutation(api.trading.trades.settle, {
-      tradeId: lossId,
-      won: false,
-    });
+    const loss = await harness.action(api.trading.settle.settle, { tradeId: lossId });
     expect(loss.ok).toBe(true);
+    if (!loss.ok) throw new Error(loss.reason);
+    expect(loss.won).toBe(false);
     expect(loss.result).toBe(-1);
 
     const afterLoss = await t.run((ctx) => ctx.db.get(demo._id));
@@ -163,6 +202,61 @@ describe("Trading trades (real backend)", () => {
     const closedLoss = await t.run((ctx) => ctx.db.get(lossId));
     expect(closedLoss?.status).toBe("loss");
     expect(closedLoss?.result).toBe(-1);
+  });
+
+  it("the client cannot name the outcome — a claimed win is ignored", async () => {
+    const { t, harness, demo } = await seedDemo();
+
+    const { tradeId } = await harness.mutation(api.trading.trades.place, {
+      accountId: demo._id,
+      direction: "BUY",
+      amount: 20,
+      expirySeconds: 30,
+      confidence: 92,
+      payoutPct: 85,
+      agents: [],
+    });
+    await t.run((ctx) => ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }));
+    // The server's draw says LOSS — a client claiming a win must not matter.
+    await forceOutcome(t, tradeId, false);
+
+    // A legacy client may still send its claimed outcome — it is accepted for
+    // compatibility and IGNORED: the server's draw (LOSS) must win.
+    const res = await harness.action(api.trading.settle.settle, {
+      tradeId,
+      won: true,
+    });
+    expect(res.ok).toBe(true);
+    if (!res.ok) throw new Error(res.reason);
+    expect(res.won).toBe(false);
+    expect(res.result).toBe(-1);
+
+    const closed = await t.run((ctx) => ctx.db.get(tradeId));
+    expect(closed?.status).toBe("loss");
+  });
+
+  it("settling twice is refused (one settlement per trade)", async () => {
+    const { t, harness, demo } = await seedDemo();
+
+    const { tradeId } = await harness.mutation(api.trading.trades.place, {
+      accountId: demo._id,
+      direction: "BUY",
+      amount: 10,
+      expirySeconds: 30,
+      confidence: 92,
+      payoutPct: 85,
+      agents: [],
+    });
+    await t.run((ctx) => ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }));
+    await forceOutcome(t, tradeId, true);
+
+    const first = await harness.action(api.trading.settle.settle, { tradeId });
+    expect(first.ok).toBe(true);
+
+    const second = await harness.action(api.trading.settle.settle, { tradeId });
+    expect(second.ok).toBe(false);
+    if (second.ok) throw new Error("second settlement must be refused");
+    expect(second.reason).toBe("already settled");
   });
 
   it("a manual (physical-click) trade is also capped at $1 on a loss", async () => {
@@ -179,13 +273,12 @@ describe("Trading trades (real backend)", () => {
       mode: "manual",
     });
     await t.run((ctx) => ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }));
+    await forceOutcome(t, tradeId, false);
 
     const before = await t.run((ctx) => ctx.db.get(demo._id));
-    const loss = await harness.mutation(api.trading.trades.settle, {
-      tradeId,
-      won: false,
-    });
+    const loss = await harness.action(api.trading.settle.settle, { tradeId });
     expect(loss.ok).toBe(true);
+    if (!loss.ok) throw new Error(loss.reason);
     // The $1 loss rule applies to BOTH execution modes: a manual trade with
     // a $40 stake still only deducts $1 on a LOSS.
     expect(loss.result).toBe(-1);
@@ -217,12 +310,14 @@ describe("Trading trades (real backend)", () => {
       ctx.db.patch(tradeId, { settleAt: Date.now() + 60_000 }),
     );
 
-    const res = await harness.mutation(api.trading.trades.settle, {
-      tradeId,
-      won: true,
-    });
+    const res = await harness.action(api.trading.settle.settle, { tradeId });
     expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("early settlement must be refused");
     expect(res.reason).toBe("too early");
+
+    // The trade is still open and the balance untouched.
+    const stillOpen = await t.run((ctx) => ctx.db.get(tradeId));
+    expect(stillOpen?.status).toBe("open");
   });
 
   it("place rejects amounts below the $1 minimum and above the balance", async () => {
@@ -297,10 +392,12 @@ describe("Trading trades (real backend)", () => {
     await t.run((ctx) =>
       ctx.db.patch(manual.tradeId, { settleAt: Date.now() - 1 }),
     );
-    await harness.mutation(api.trading.trades.settle, {
+    await forceOutcome(t, manual.tradeId, true);
+    const settled = await harness.action(api.trading.settle.settle, {
       tradeId: manual.tradeId,
-      won: true,
     });
+    expect(settled.ok).toBe(true);
+
     const auto = await harness.mutation(api.trading.trades.place, {
       accountId: demo._id,
       direction: "SELL",

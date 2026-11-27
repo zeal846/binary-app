@@ -14,7 +14,7 @@ vi.mock("axios", () => ({
 }));
 
 const OP_EMAIL = "tester@binary.ai";
-const OP_PASSPHRASE = "Gizzard8-Unchanged-Lumber-Refurnish-Copartner";
+const OP_PASSPHRASE = (process.env.OPERATOR_PASSPHRASE ?? "");
 
 const APP_URL = "https://app.example.com";
 const SITE_URL = "https://proper-sheep-175.convex.site";

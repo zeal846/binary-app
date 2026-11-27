@@ -36,6 +36,16 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
+      # The generated Convex API/schema types are committed (CI has no
+      # deployment to regenerate them from). Fail with a clear message instead
+      # of 28 confusing "Cannot find module '@/convex/_generated/api'" errors.
+      - name: Verify committed Convex types
+        run: |
+          if [ ! -f src/convex/_generated/api.d.ts ]; then
+            echo "::error::src/convex/_generated is missing. Run 'bunx convex codegen' and commit the result."
+            exit 1
+          fi
+
       - name: Unit tests
         run: bun run test
 

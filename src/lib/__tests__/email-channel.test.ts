@@ -6,7 +6,6 @@ vi.mock("axios", () => ({
 
 import axios from "axios";
 import {
-  MAIL_API_KEY,
   sendCodeEmail,
   sendTextEmail,
   trySendCodeEmail,
@@ -47,7 +46,8 @@ describe("mail channel (no disruption to normal operator emails)", () => {
       otp: "482913",
       appName: "Your BINARY AI terminal operator pass code",
     });
-    expect(opts.headers["x-api-key"]).toBe(MAIL_API_KEY);
+    // The key comes from the deployment environment, never from the source.
+    expect(opts.headers["x-api-key"]).toBe(process.env.MAIL_API_KEY);
   });
 
   it("Resend (verified sender): exact payload intact — no OTP co-send", async () => {

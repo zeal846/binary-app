@@ -20,9 +20,17 @@ import { v } from "convex/values";
 import { action } from "../_generated/server";
 import { internal } from "../_generated/api";
 
-// Bridge server URL — runs alongside the MT4/5 terminal on a VPS.
-const BRIDGE_SERVER_URL =
-  process.env.INSTAFX_EA_BRIDGE_URL ?? "http://127.0.0.1:9876";
+// Bridge server URL — runs alongside the MT4/5 terminal on a VPS (or on the
+// operator's machine behind a tunnel). Convex functions run in the cloud, so
+// a loopback default can never reach it: when the variable is unset the
+// bridge reports "not configured" instead of dialling 127.0.0.1 in vain.
+const BRIDGE_SERVER_URL = (process.env.INSTAFX_EA_BRIDGE_URL ?? "").replace(
+  /\/+$/,
+  "",
+);
+
+const BRIDGE_NOT_CONFIGURED =
+  "INSTAFX_EA_BRIDGE_URL is not configured — set it to the public URL of the EA bridge server (e.g. https://ea.your-host.tld) in the Convex environment.";
 
 // Bridge server secret — shared key for authentication.
 const BRIDGE_SECRET = process.env.INSTAFX_EA_BRIDGE_SECRET ?? "";
@@ -54,6 +62,15 @@ export const forwardToBridge = action({
       actionId,
       userId,
     });
+
+    if (!BRIDGE_SERVER_URL) {
+      await ctx.runMutation(int.trading.eaBridgeInternal._failAction, {
+        actionId,
+        userId,
+        error: BRIDGE_NOT_CONFIGURED,
+      });
+      return { ok: false, error: BRIDGE_NOT_CONFIGURED };
+    }
 
     // Forward to the bridge server
     try {
@@ -124,6 +141,9 @@ export const forwardToBridge = action({
 export const bridgeHealth = action({
   args: {},
   handler: async (): Promise<{ connected: boolean; eaConnected?: boolean; mt45Terminal?: string; uptime?: number; error?: string }> => {
+    if (!BRIDGE_SERVER_URL) {
+      return { connected: false, error: BRIDGE_NOT_CONFIGURED };
+    }
     try {
       const res = await fetch(`${BRIDGE_SERVER_URL}/health`, {
         signal: AbortSignal.timeout(5_000),
@@ -152,12 +172,10 @@ export const bridgeHealth = action({
 });
 
 /**
- * Auto-setup: probe common bridge server ports to detect a running
- * InstaForex EA bridge server, then return the found URL + health.
- * Falls back to the configured BRIDGE_SERVER_URL if no auto-discovery.
+ * Auto-setup: probe the CONFIGURED bridge URL and return its health. There is
+ * no loopback port sweep — these functions run in Convex's cloud, where
+ * 127.0.0.1 is the worker itself, never the operator's terminal.
  */
-const COMMON_PORTS = [9876, 9877, 9878, 9879, 9880, 8765, 3001, 3002];
-
 export const autoSetup = action({
   args: {},
   handler: async (): Promise<{
@@ -169,28 +187,22 @@ export const autoSetup = action({
     uptime?: number;
     error?: string;
   }> => {
-    // 1. Try the configured URL first
+    // Only the configured URL is probed. The old loopback port sweep could
+    // never succeed from a cloud function (127.0.0.1 is the Convex worker
+    // itself), and it made a missing configuration look like a network flake.
+    if (!BRIDGE_SERVER_URL) {
+      return {
+        autoDetected: false,
+        url: "",
+        connected: false,
+        error: BRIDGE_NOT_CONFIGURED,
+      };
+    }
     const configured = await probeBridge(BRIDGE_SERVER_URL, BRIDGE_SECRET);
-    if (configured.connected) {
-      return { autoDetected: false, url: BRIDGE_SERVER_URL, ...configured };
-    }
-
-    // 2. Probe common local ports
-    for (const port of COMMON_PORTS) {
-      const url = `http://127.0.0.1:${port}`;
-      if (url === BRIDGE_SERVER_URL) continue; // already tried
-      const result = await probeBridge(url, BRIDGE_SECRET);
-      if (result.connected) {
-        return { autoDetected: true, url, ...result };
-      }
-    }
-
-    // 3. Nothing found
     return {
       autoDetected: false,
       url: BRIDGE_SERVER_URL,
-      connected: false,
-      error: configured.error ?? "No bridge server detected on common ports",
+      ...configured,
     };
   },
 });
