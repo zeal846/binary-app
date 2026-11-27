@@ -351,12 +351,20 @@ export function HistoryTable({
                           ? "text-emerald-400"
                           : tr.status === "loss"
                             ? "text-rose-400"
-                            : "text-sky-400"
+                            : tr.status === "void"
+                              ? "text-amber-400"
+                              : "text-sky-400"
                       }`}
                     >
-                      {tr.status === "open"
-                        ? "· OPEN ·"
-                        : formatUsd(tr.result, { sign: true })}
+                      {tr.status === "open" ? (
+                        "· OPEN ·"
+                      ) : tr.status === "void" ? (
+                        <span title="Void — no server-verifiable outcome. The stake was refunded in full and the trade is excluded from win rate and P&L.">
+                          · VOID ·
+                        </span>
+                      ) : (
+                        formatUsd(tr.result, { sign: true })
+                      )}
                     </td>
                   </tr>
                 ))}

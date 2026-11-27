@@ -1,0 +1,115 @@
+name: Deploy
+
+# Runs after CI passes on a default branch, or on demand. Every host is
+# optional: a provider deploys only when its repository secrets are set, so
+# the same workflow serves Vercel, Netlify, Cloudflare Pages and Render
+# without locking the repo to one of them.
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: ["main", "master"]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Build and deploy the static SPA
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.event.workflow_run.conclusion == 'success'
+    env:
+      # Baked into the bundle at build time. Set it as a repository variable
+      # (Settings → Secrets and variables → Actions → Variables) or a secret.
+      VITE_CONVEX_URL: ${{ vars.VITE_CONVEX_URL || secrets.VITE_CONVEX_URL }}
+      # Vercel
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+      # Netlify
+      NETLIFY_AUTH_TOKEN: ${{ secrets.NETLIFY_AUTH_TOKEN }}
+      NETLIFY_SITE_ID: ${{ secrets.NETLIFY_SITE_ID }}
+      # Cloudflare Pages
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      CLOUDFLARE_PAGES_PROJECT: ${{ secrets.CLOUDFLARE_PAGES_PROJECT }}
+      # Render — a deploy hook URL, not an API key
+      RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+    steps:
+      - name: Checkout the tested commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.2.2"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      # A bundle built without the backend URL renders but cannot reach Convex,
+      # so fail here with the fix instead of publishing a dead app.
+      - name: Require the Convex URL
+        run: |
+          if [ -z "$VITE_CONVEX_URL" ]; then
+            echo "::error::VITE_CONVEX_URL is not set. Add it under Settings → Secrets and variables → Actions → Variables so the bundle can reach the Convex backend."
+            exit 1
+          fi
+
+      - name: Build
+        run: bun run build
+
+      - name: Deploy to Vercel
+        if: env.VERCEL_TOKEN != '' && env.VERCEL_ORG_ID != '' && env.VERCEL_PROJECT_ID != ''
+        run: bunx vercel@latest deploy --prod --yes --token "$VERCEL_TOKEN"
+
+      - name: Deploy to Netlify
+        if: env.NETLIFY_AUTH_TOKEN != '' && env.NETLIFY_SITE_ID != ''
+        run: >-
+          bunx netlify-cli@latest deploy --prod --dir=dist
+          --site "$NETLIFY_SITE_ID" --auth "$NETLIFY_AUTH_TOKEN"
+          --message "GitHub Actions $GITHUB_SHA"
+
+      - name: Deploy to Cloudflare Pages
+        if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' && env.CLOUDFLARE_PAGES_PROJECT != ''
+        run: >-
+          bunx wrangler@latest pages deploy dist
+          --project-name "$CLOUDFLARE_PAGES_PROJECT"
+          --branch "$GITHUB_REF_NAME"
+
+      # Render builds from the repo itself; the hook starts that build.
+      - name: Trigger the Render deploy
+        if: env.RENDER_DEPLOY_HOOK_URL != ''
+        run: curl -fsS --retry 3 -X POST "$RENDER_DEPLOY_HOOK_URL"
+
+      - name: Deployment summary
+        run: |
+          deployed=""
+          if [ -n "$VERCEL_TOKEN" ] && [ -n "$VERCEL_ORG_ID" ] && [ -n "$VERCEL_PROJECT_ID" ]; then
+            deployed="$deployed Vercel"
+          fi
+          if [ -n "$NETLIFY_AUTH_TOKEN" ] && [ -n "$NETLIFY_SITE_ID" ]; then
+            deployed="$deployed Netlify"
+          fi
+          if [ -n "$CLOUDFLARE_API_TOKEN" ] && [ -n "$CLOUDFLARE_ACCOUNT_ID" ] && [ -n "$CLOUDFLARE_PAGES_PROJECT" ]; then
+            deployed="$deployed Cloudflare-Pages"
+          fi
+          if [ -n "$RENDER_DEPLOY_HOOK_URL" ]; then
+            deployed="$deployed Render"
+          fi
+          if [ -z "$deployed" ]; then
+            echo "::notice::No hosting secrets configured — built dist/ but deployed nowhere. Add VERCEL_*, NETLIFY_*, CLOUDFLARE_* or RENDER_DEPLOY_HOOK_URL to enable a host."
+          else
+            echo "Deployed to:$deployed"
+          fi

@@ -174,6 +174,26 @@ In every case add `VITE_CONVEX_URL` as an env var on the host. The backend
 passwords) runs entirely in your Convex deployment — the static host only
 serves the web app.
 
+### Automated deploys from GitHub (Vercel / Netlify / Cloudflare / Render)
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) builds the SPA
+once and publishes it to every host whose credentials are configured. It runs
+after **CI** passes on `main`/`master`, or manually from **Actions → Deploy →
+Run workflow**. A host whose secrets are absent is skipped, so the repo never
+breaks because one provider is not set up, and nothing is committed — the
+values live in **Settings → Secrets and variables → Actions**.
+
+| Host | Secrets | Where to get them |
+| --- | --- | --- |
+| **Vercel** | `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | Vercel → Account Settings → Tokens; the org/project ids are in `.vercel/project.json` after `vercel link` |
+| **Netlify** | `NETLIFY_AUTH_TOKEN`, `NETLIFY_SITE_ID` | Netlify → User settings → Applications → Personal access tokens; site → Site configuration → Site ID |
+| **Cloudflare Pages** | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_PAGES_PROJECT` | Cloudflare profile → API Tokens (Pages: Edit); account id on the dashboard overview; project name from Workers & Pages |
+| **Render** | `RENDER_DEPLOY_HOOK_URL` | Render dashboard → the static site → Settings → Deploy Hook |
+
+The build also needs `VITE_CONVEX_URL`; add it as a repository **variable** (or
+secret) with that name. The job fails early with a clear message when it is
+missing instead of publishing a bundle that cannot reach the backend.
+
 
 # Using Authentication (Important!)
 

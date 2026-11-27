@@ -122,6 +122,22 @@ describe("HistoryTable mode column", () => {
     expect(onModeFilterChange).toHaveBeenCalledWith("auto");
   });
 
+  it("labels a refunded trade as VOID instead of showing it as a $0 result", () => {
+    render(
+      <HistoryTable
+        t={stubTerminal([
+          { ...base, _id: "t-1", status: "void", result: 0, voidReason: "no server strike" },
+        ])}
+      />,
+    );
+
+    expect(screen.getByText("· VOID ·")).toBeInTheDocument();
+    expect(
+      screen.getByTitle(/stake was refunded in full/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText("$0.00")).not.toBeInTheDocument();
+  });
+
   it("shows a mode-specific empty state when the filter excludes every row", () => {
     render(
       <HistoryTable
