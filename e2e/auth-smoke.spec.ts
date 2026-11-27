@@ -18,7 +18,9 @@ async function openSubscribe(page: Page) {
   });
   await expect(trigger).toBeVisible();
   await expect(async () => {
-    await trigger.click();
+    // Only click while the dialog is closed — a retry click on an open dialog
+    // lands on the overlay and dismisses it.
+    if (!(await heading.isVisible())) await trigger.click();
     await expect(heading).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 60_000 });
 }
@@ -110,7 +112,9 @@ test.describe("gate → landing → auth funnel", () => {
 
     // A subscriber's auth page must NOT contain guest access.
     await page.goto("/auth");
-    await expect(page.getByPlaceholder("name@example.com")).toBeVisible();
+    await expect(
+      page.getByPlaceholder("Registered email address"),
+    ).toBeVisible();
     await expect(page.getByPlaceholder("Password", { exact: true })).toBeVisible();
     await expect(
       page.getByRole("button", { name: /Continue as Guest/i }),
