@@ -24,9 +24,13 @@ jobs:
     name: Build and deploy the static SPA
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Only pushes are deployed. `workflow_run` also fires for pull_request
+    # runs, and those can come from forks — checking out their head commit
+    # with this job's secrets would be a privilege escalation.
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success'
+      (github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push')
     env:
       # Baked into the bundle at build time. Set it as a repository variable
       # (Settings → Secrets and variables → Actions → Variables) or a secret.
