@@ -8,21 +8,6 @@ const fmtPct = (n: number) => `${Math.round(n)}%`;
 const fmtUsd = (n: number) =>
   `$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const round2 = (n: number) => Math.round(n * 100) / 100;
-const pad = (s: string | number, w: number) => String(s).padEnd(w);
-
-const pad48 = (s: string) => {
-  const lines = s.split("\n");
-  return lines.map((l) => {
-    const visibleLen = l.replace(/\x1b\[[0-9;]*m/g, "").length;
-    return l + " ".repeat(Math.max(0, 48 - visibleLen));
-  }).join("\n");
-};
-
-const utcHm = (ts: number) => {
-  const d = new Date(ts);
-  return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
-};
-
 function fmtClock(ts: number): string {
   return new Date(ts).toISOString().replace("T", " ").slice(0, 19) + " UTC";
 }
@@ -53,10 +38,6 @@ function emailShell(subject: string, blocks: string[], pair?: string): string {
     `<p style="margin:14px 0 0;font-size:10px;color:#6b7280;border-top:1px solid #1f2937;padding-top:10px">BINARY AI terminal — no martingale · one trade at a time · ${esc(pairLabel)}</p>`,
     "</div>",
   ].join("");
-}
-
-function pill(label: string, color: string): string {
-  return `<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:10px;font-weight:800;letter-spacing:.06em;background:${color}22;color:${color};border:1px solid ${color}44">${esc(label)}</span>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -345,7 +326,6 @@ export function buildMarketScoreReport(
   extras: { goldPrice: number | null; winRate: number | null; connectedBrokers: number },
 ): { subject: string; body: string; html: string } {
   const subject = `BINARY AI MARKET SCORE — ${score.pair} · ${score.timeframe} · ${score.overall}/100`;
-  const dim = (key: string) => score.dimensions.find((d) => d.key === key)!;
 
   const body = [
     "╔══════════════════════════════════════════════╗",

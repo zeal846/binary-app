@@ -25,6 +25,10 @@ export const tradeStatusValidator = v.union(
   v.literal("open"),
   v.literal("win"),
   v.literal("loss"),
+  // Closed WITHOUT a server-verifiable outcome (no server strike could be
+  // captured): the stake was refunded in full, so it is neither a win nor a
+  // loss and must never count in win rate / P&L.
+  v.literal("void"),
 );
 
 export const agentVoteValidator = v.object({
@@ -194,9 +198,13 @@ const schema = defineSchema(
       openedAt: v.number(),
       settleAt: v.number(), // demo-accelerated settle time
       closedAt: v.optional(v.number()),
+      // Why a trade was closed as void (never a market outcome — the stake
+      // was refunded because no server-verified outcome existed).
+      voidReason: v.optional(v.string()),
     })
       .index("by_user", ["userId"])
       .index("by_user_status", ["userId", "status"])
+      .index("by_status_settle", ["status", "settleAt"]) // settlement sweep — due open trades
       .index("by_account", ["accountId"]),
 
     // Server-owned settlement ledger — the ONLY source of a trade's outcome.
@@ -211,7 +219,10 @@ const schema = defineSchema(
       seed: v.number(), // server-drawn outcome seed (synthetic feed)
       serverEntryPrice: v.optional(v.number()), // server-captured strike (live/demo)
       capturedAt: v.optional(v.number()),
-    }).index("by_trade", ["tradeId"]),
+      createdAt: v.optional(v.number()), // retention sweep — settled rows age out
+    })
+      .index("by_trade", ["tradeId"])
+      .index("by_created_at", ["createdAt"]),
 
     // Audit log of the AI agent votes that produced a signal.
     signals: defineTable({
@@ -666,6 +677,12 @@ const schema = defineSchema(
       ),
       emailDeliveredAt: v.optional(v.number()),
       telegramDeliveredAt: v.optional(v.number()),
+      // The Telegram message this row posted to the bot/channel — kept only
+      // long enough for the retention job to DELETE it from Telegram again
+      // (bots can delete their own messages within 48 hours).
+      telegramMessageId: v.optional(v.number()),
+      telegramPurgedAt: v.optional(v.number()),
+      telegramPurgeAttempts: v.optional(v.number()),
     })
       .index("by_kind_status", ["kind", "emailStatus"])
       .index("by_at", ["at"]),

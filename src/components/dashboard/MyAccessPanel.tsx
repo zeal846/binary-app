@@ -45,6 +45,13 @@ const fmtTs = (ts: number) =>
  * rows come straight from the backend.
  */
 export function MyAccessPanel({ className = "" }: { className?: string }) {
+  // Wall clock for the plan countdown — advanced by a timer, so no clock is
+  // ever read while rendering.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
   const access = useQuery(api.subscriptions.myAccess);
   const [nowTick, setNowTick] = useState(() => Date.now());
 
@@ -201,7 +208,7 @@ export function MyAccessPanel({ className = "" }: { className?: string }) {
             {(() => {
               const plan = sub && typeof sub === "object" && "subscriptionPlan" in sub ? (sub as Record<string, unknown>).subscriptionPlan as string ?? "free" : "free";
               const expiryAt = sub && typeof sub === "object" && "subscriptionExpiryAt" in sub ? (sub as Record<string, unknown>).subscriptionExpiryAt as number | null ?? null : null;
-              const isExpired = plan !== "free" && expiryAt && expiryAt < Date.now();
+              const isExpired = plan !== "free" && expiryAt && expiryAt < now;
               return (
                 <Badge className={
                   isExpired

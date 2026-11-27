@@ -192,7 +192,8 @@ function SyncRow({
 /** Settled P&L for a broker — net of every closed trade on its ledgers. */
 function brokerPnl(t: TradingTerminal, brokerId: string) {
   const settled = t.trades.filter(
-    (tr) => tr.broker === brokerId && tr.status !== "open",
+    (tr) =>
+      tr.broker === brokerId && tr.status !== "open" && tr.status !== "void",
   );
   return {
     net: settled.reduce((sum, tr) => sum + (tr.result ?? 0), 0),

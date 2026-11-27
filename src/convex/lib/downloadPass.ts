@@ -46,7 +46,8 @@ export function isOs(value: unknown): value is DownloadOs {
  * can never be confused between characters. 57 symbols × 20 chars ≈ 117 bits
  * of entropy; the modulo bias is negligible at this size.
  */
-const PASSWORD_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
+const PASSWORD_ALPHABET =
+  "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789"; // gitleaks:allow — public alphabet
 
 /** Generate a fresh random activation password (cryptographically secure). */
 export function generatePassword(length = 20): string {

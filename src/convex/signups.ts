@@ -1,6 +1,5 @@
 import { v } from "convex/values";
 import { DatabaseReader, mutation, query } from "./_generated/server";
-import { getCurrentUser } from "./users";
 import { verifyOperatorCredentials } from "./operator";
 import {
   PASSWORD_RULES,

@@ -130,7 +130,7 @@ export default function Analytics() {
 
   const settled = useMemo(() => {
     return trades
-      .filter((tr) => tr.status !== "open")
+      .filter((tr) => tr.status !== "open" && tr.status !== "void")
       .filter((tr) => broker === "all" || tr.broker === broker)
       .filter((tr) => acctType === "all" || tr.accountType === acctType)
       .sort((a, b) => a.openedAt - b.openedAt);

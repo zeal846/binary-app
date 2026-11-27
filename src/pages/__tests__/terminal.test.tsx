@@ -193,7 +193,7 @@ vi.mock("@/lib/signal-engine", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/signal-engine")>();
   return {
     ...actual,
-    quintetVerdict: (candles: Parameters<typeof actual.quintetVerdict>[0]) => {
+          quintetVerdict: (_candles: Parameters<typeof actual.quintetVerdict>[0]) => {
       if (quintetStub.direction === null) {
         return {
           direction: "HOLD" as const,

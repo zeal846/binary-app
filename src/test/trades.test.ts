@@ -1,4 +1,4 @@
-import { api } from "@/convex/_generated/api";
+import { api, internal } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import {
   SYNTHETIC_LOSS_SEED,
@@ -417,6 +417,148 @@ describe("Trading trades (real backend)", () => {
     );
     const autoRow = rows2.find((r) => r._id === auto.tradeId);
     expect(autoRow?.mode).toBe("auto");
+  });
+
+  /**
+   * Flip the owner's feed mode through the REAL settings row the backend reads
+   * (no stubbing of the settlement logic itself).
+   */
+  async function setFeedMode(
+    t: ReturnType<typeof makeTestBackend>["t"],
+    userId: Id<"users">,
+    feedMode: "live" | "demo" | "simulated",
+  ) {
+    const existing = await t.run((ctx) =>
+      ctx.db
+        .query("settings")
+        .withIndex("by_user", (q) => q.eq("userId", userId))
+        .first(),
+    );
+    if (existing) {
+      await t.run((ctx) => ctx.db.patch(existing._id, { feedMode }));
+      return;
+    }
+    await t.run((ctx) =>
+      ctx.db.insert("settings", {
+        userId,
+        pair: "Gold OTC",
+        timeframe: "30s",
+        riskAmount: 5,
+        mode: "manual",
+        strategy: "ensemble",
+        threshold: 70,
+        running: false,
+        feedMode,
+        dailyOrderLimit: 10,
+        updatedAt: Date.now(),
+      }),
+    );
+  }
+
+  it("a real-feed trade is NEVER settled from the client's entry price (server strike required)", async () => {
+    const { t, harness, userId, demo } = await seedDemo();
+    await setFeedMode(t, userId, "live");
+    // The live gate requires a synchronously connected balance.
+    await t.run((ctx) =>
+      ctx.db.patch(demo._id, { connected: true, syncedAt: Date.now() }),
+    );
+
+    const { tradeId } = await harness.mutation(api.trading.trades.place, {
+      accountId: demo._id,
+      direction: "BUY",
+      amount: 10,
+      expirySeconds: 30,
+      confidence: 92,
+      payoutPct: 85,
+      agents: [],
+      // The client claims an entry price — it is NOT a settlement strike.
+      entryPrice: 2000,
+    });
+    expect(
+      await t.run(async (ctx) => {
+        const s = await ctx.db
+          .query("tradeSettlements")
+          .withIndex("by_trade", (q) => q.eq("tradeId", tradeId))
+          .first();
+        return s?.serverEntryPrice ?? null;
+      }),
+    ).toBeNull();
+
+    await t.run((ctx) => ctx.db.patch(tradeId, { settleAt: Date.now() - 1 }));
+    const res = await harness.action(api.trading.settle.settle, { tradeId });
+    expect(res.ok).toBe(false);
+    if (res.ok) throw new Error("settlement must refuse a missing server strike");
+    expect(res.reason).toBe("strike unavailable");
+
+    // Nothing was invented: the trade is still open and no result was booked.
+    const stillOpen = await t.run((ctx) => ctx.db.get(tradeId));
+    expect(stillOpen?.status).toBe("open");
+    expect(stillOpen?.result).toBe(0);
+  });
+
+  it("the settlement sweep closes an unverifiable real-feed trade as VOID and refunds the stake", async () => {
+    const { t, harness, userId, demo } = await seedDemo();
+    await setFeedMode(t, userId, "live");
+    await t.run((ctx) =>
+      ctx.db.patch(demo._id, { connected: true, syncedAt: Date.now() }),
+    );
+    const start = demo.balance;
+
+    const { tradeId } = await harness.mutation(api.trading.trades.place, {
+      accountId: demo._id,
+      direction: "SELL",
+      amount: 25,
+      expirySeconds: 30,
+      confidence: 91,
+      payoutPct: 85,
+      agents: [],
+    });
+    await t.run((ctx) =>
+      ctx.db.patch(tradeId, { settleAt: Date.now() - 60_000 }),
+    );
+    const debited = await t.run((ctx) => ctx.db.get(demo._id));
+    expect(debited?.balance).toBe(start - 25);
+
+    const sweep = await t.action(internal.trading.settle.settleStale, {});
+    expect(sweep.voided).toBeGreaterThanOrEqual(1);
+
+    const closed = await t.run((ctx) => ctx.db.get(tradeId));
+    expect(closed?.status).toBe("void");
+    expect(closed?.result).toBe(0);
+    expect(closed?.voidReason).toContain("server strike");
+
+    // The full stake is refunded — a void trade costs nothing.
+    const refunded = await t.run((ctx) => ctx.db.get(demo._id));
+    expect(refunded?.balance).toBe(start);
+  });
+
+  it("the settlement sweep settles a simulated trade the terminal never came back for", async () => {
+    const { t, harness, demo } = await seedDemo();
+    const start = demo.balance;
+
+    const { tradeId } = await harness.mutation(api.trading.trades.place, {
+      accountId: demo._id,
+      direction: "BUY",
+      amount: 20,
+      expirySeconds: 30,
+      confidence: 92,
+      payoutPct: 85,
+      agents: [],
+    });
+    await t.run((ctx) =>
+      ctx.db.patch(tradeId, { settleAt: Date.now() - 60_000 }),
+    );
+    await forceOutcome(t, tradeId, true);
+
+    const sweep = await t.action(internal.trading.settle.settleStale, {});
+    expect(sweep.settled).toBeGreaterThanOrEqual(1);
+
+    const closed = await t.run((ctx) => ctx.db.get(tradeId));
+    expect(closed?.status).toBe("win");
+    expect(closed?.result).toBe(17); // 20 * 85% = 17
+
+    const account = await t.run((ctx) => ctx.db.get(demo._id));
+    expect(account?.balance).toBe(start + 17);
   });
 
   it("list is owner-scoped and includes the placed trade", async () => {

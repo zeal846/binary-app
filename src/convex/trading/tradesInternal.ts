@@ -73,6 +73,105 @@ export const _strikeContext = internalQuery({
   },
 });
 
+/**
+ * Open trades that reached their settle time and were never settled by the
+ * terminal — the settlement sweep closes them. Bounded, oldest first.
+ */
+export const _staleTrades = internalQuery({
+  args: { before: v.number(), limit: v.number() },
+  handler: async (ctx, { before, limit }) => {
+    const rows = await ctx.db
+      .query("trades")
+      .withIndex("by_status_settle", (q) =>
+        q.eq("status", "open").lt("settleAt", before),
+      )
+      .take(limit);
+    const out = [];
+    for (const trade of rows) {
+      const settlement = await ctx.db
+        .query("tradeSettlements")
+        .withIndex("by_trade", (q) => q.eq("tradeId", trade._id))
+        .first();
+      const settings = await ctx.db
+        .query("settings")
+        .withIndex("by_user", (q) => q.eq("userId", trade.userId))
+        .first();
+      const feedMode =
+        settings?.feedMode === "live" || settings?.feedMode === "demo"
+          ? settings.feedMode
+          : "simulated";
+      out.push({
+        tradeId: trade._id,
+        userId: trade.userId,
+        direction: trade.direction,
+        confidence: trade.confidence,
+        feedMode,
+        serverEntryPrice: settlement?.serverEntryPrice ?? null,
+      });
+    }
+    return out;
+  },
+});
+
+/**
+ * The server-owned outcome seed for a trade, drawn here when a legacy trade
+ * predates the settlement ledger. A synthetic outcome is a random draw by the
+ * server either way — the client never sees or chooses it.
+ */
+export const _ensureSeed = internalMutation({
+  args: { tradeId: v.id("trades") },
+  handler: async (ctx, { tradeId }) => {
+    const trade = await ctx.db.get(tradeId);
+    if (!trade || trade.status !== "open") return { seed: null };
+    const existing = await ctx.db
+      .query("tradeSettlements")
+      .withIndex("by_trade", (q) => q.eq("tradeId", tradeId))
+      .first();
+    if (existing) return { seed: existing.seed };
+    const buf = new Uint32Array(1);
+    crypto.getRandomValues(buf);
+    await ctx.db.insert("tradeSettlements", {
+      tradeId,
+      userId: trade.userId,
+      seed: buf[0],
+      createdAt: Date.now(),
+    });
+    return { seed: buf[0] };
+  },
+});
+
+/**
+ * Close a trade whose outcome cannot be server-verified (no server strike) as
+ * VOID: the full stake is refunded and nothing is claimed about the market.
+ */
+export const _voidTrade = internalMutation({
+  args: { tradeId: v.id("trades"), reason: v.string() },
+  handler: async (ctx, { tradeId, reason }) => {
+    const trade = await ctx.db.get(tradeId);
+    if (!trade) return { ok: false as const, reason: "not found" };
+    if (trade.status !== "open") {
+      return { ok: false as const, reason: "already settled" };
+    }
+    if (Date.now() < trade.settleAt) {
+      return { ok: false as const, reason: "too early" };
+    }
+    const account = await ctx.db.get(trade.accountId);
+    if (account) {
+      await ctx.db.patch(account._id, {
+        balance: account.balance + trade.amount,
+        updatedAt: Date.now(),
+      });
+    }
+    await ctx.db.patch(tradeId, {
+      status: "void",
+      result: 0,
+      closedAt: Date.now(),
+      voidReason: reason,
+    });
+    return { ok: true as const, refunded: trade.amount };
+  },
+});
+
 /** Store the server-captured strike for a trade (idempotent, open trades only). */
 export const _setServerEntryPrice = internalMutation({
   args: { tradeId: v.id("trades"), price: v.number() },

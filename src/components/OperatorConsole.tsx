@@ -22,9 +22,8 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { cn } from "@/lib/utils";
 import { csvTimestamp, downloadCsvFile, toCsv } from "@/lib/csv";
-import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation } from "convex/react";
 import {
-  AtSign,
   Ban,
   Bell,
   Check,
@@ -33,7 +32,6 @@ import {
   Copy,
   Download,
   Eye,
-  EyeOff,
   FileX2,
   History,
   Inbox,
@@ -246,10 +244,7 @@ export function OperatorConsole({ className }: { className?: string }) {
   const updateSignupEmail = useMutation(api.signups.updateSignupEmail);
   // Permit code management — block / unblock / change / delete / send
   // (every action re-verifies the operator credentials server-side).
-  const blockPermitCode = useMutation(api.subscriptions.blockPermitCode);
-  const unblockPermitCode = useMutation(api.subscriptions.unblockPermitCode);
   const changePermitCode = useMutation(api.subscriptions.changePermitCode);
-  const deletePermitCode = useMutation(api.subscriptions.deletePermitCode);
   const sendPermitCode = useMutation(api.subscriptions.sendPermitCode);
   const setSubscriptionPlan = useMutation(api.subscriptions.setSubscriptionPlan);
   const convex = useConvex();
@@ -589,7 +584,7 @@ export function OperatorConsole({ className }: { className?: string }) {
         operatorEmail: consoleCreds.email,
         operatorPassphrase: consoleCreds.passphrase,
       });
-      const row = rows?.find((r: any) => r.email === email);
+      const row = rows?.find((r) => r.email === email);
       if (!row?._id) throw new Error('Subscriber not found.');
       await setLiveTradeLimit({ subscriberId: row._id, limit });
       setConsoleNotice(`Live trade limit for ${email} changed to ${limit}/day.`);
@@ -614,7 +609,14 @@ export function OperatorConsole({ className }: { className?: string }) {
         operatorEmail: consoleCreds.email,
         operatorPassphrase: consoleCreds.passphrase,
         email,
-        plan: plan as any,
+        plan: plan as
+          | "free"
+          | "1month"
+          | "2month"
+          | "3month"
+          | "4month"
+          | "6month"
+          | "1year",
       });
       const planLabel = plan === "free" ? "Free" : plan === "1month" ? "1 Month" : plan === "2month" ? "2 Months" : plan === "3month" ? "3 Months" : plan === "4month" ? "4 Months" : plan === "6month" ? "6 Months" : "1 Year";
       setConsoleNotice(`Subscription plan for ${email} set to ${planLabel}.`);
@@ -1789,15 +1791,15 @@ export function OperatorConsole({ className }: { className?: string }) {
                               <td className="py-2.5 pr-3">
                                 <div className="flex flex-col gap-1">
                                   <span className={`text-xs font-medium ${
-                                    row.subscriptionPlan && row.subscriptionPlan !== "free" && row.subscriptionExpiryAt && row.subscriptionExpiryAt < Date.now()
+                                    row.subscriptionPlan && row.subscriptionPlan !== "free" && row.subscriptionExpiryAt && row.subscriptionExpiryAt < nowTick
                                       ? "text-red-400"
                                       : "text-foreground"
                                   }`}>
                                     {row.subscriptionPlan === "free" || !row.subscriptionPlan ? "Free" : row.subscriptionPlan === "1month" ? "1 Month" : row.subscriptionPlan === "2month" ? "2 Months" : row.subscriptionPlan === "3month" ? "3 Months" : row.subscriptionPlan === "4month" ? "4 Months" : row.subscriptionPlan === "6month" ? "6 Months" : "1 Year"}
                                   </span>
                                   {row.subscriptionPlan && row.subscriptionPlan !== "free" && row.subscriptionExpiryAt && (
-                                    <span className={`text-[9px] ${row.subscriptionExpiryAt < Date.now() ? "text-red-400" : "text-muted-foreground"}`}>
-                                      {row.subscriptionExpiryAt < Date.now() ? "Expired" : `Until ${formatTs(row.subscriptionExpiryAt)}`}
+                                    <span className={`text-[9px] ${row.subscriptionExpiryAt < nowTick ? "text-red-400" : "text-muted-foreground"}`}>
+                                      {row.subscriptionExpiryAt < nowTick ? "Expired" : `Until ${formatTs(row.subscriptionExpiryAt)}`}
                                     </span>
                                   )}
                                   <button
@@ -3257,109 +3259,6 @@ export function OperatorConsole({ className }: { className?: string }) {
         </DialogContent>
       </Dialog>
     </Card>
-  );
-}
-
-
-/** Guest passcode management — view/mask/change/save the reusable one-time code. */
-function GuestPasscodeSection() {
-  const guestPasscode = useQuery(api.operator.getGuestPasscode);
-  const changeGuestPasscode = useMutation(api.operator.changeGuestPasscode);
-  const revealForConsole = useMutation(api.operator.revealGuestPasscodeForConsole);
-  const [revealedCode, setRevealedCode] = useState<string | null>(null);
-  const [showCode, setShowCode] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
-
-  const handleReveal = async () => {
-    setBusy(true);
-    try {
-      const res = await revealForConsole();
-      setRevealedCode(res.code);
-      setShowCode(true);
-    } catch (e) {
-      setNotice(null);
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleChange = async () => {
-    setBusy(true);
-    setNotice(null);
-    try {
-      const res = await changeGuestPasscode();
-      setRevealedCode(res.code);
-      setShowCode(true);
-      setNotice('New guest passcode generated — it is reusable until you change it again.');
-    } catch (e) {
-      // silently fail
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <div className="rounded-lg border border-border/60 bg-muted/20 p-4">
-      <div className="flex items-start gap-3">
-        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-500/10 text-amber-400">
-          <KeyRound className="size-4" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <p className="text-sm font-bold text-foreground">
-            Guest passcode
-          </p>
-          <p className="mt-1 text-xs leading-5 text-muted-foreground">
-            The reusable one-time code the operator enters after the hidden
-            passphrase to <b className="text-foreground">continue as guest</b>.
-            Visible + changeable from this section. The code persists until
-            changed here or reset via <b className="text-foreground">Forgot code</b> on the auth page.
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-4 space-y-3">
-        {guestPasscode?.exists ? (
-          <div className="flex items-center gap-3">
-            <div className="rounded-md border border-amber-400/30 bg-amber-400/10 px-3 py-2 font-mono text-sm font-bold tracking-wider text-foreground">
-              {showCode && revealedCode ? revealedCode : guestPasscode.masked}
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => { if (showCode) { setShowCode(false); setRevealedCode(null); } else void handleReveal(); }}
-              disabled={busy}
-            >
-              {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : showCode ? <EyeOff className="mr-1 h-3.5 w-3.5" /> : <Eye className="mr-1 h-3.5 w-3.5" />}
-              {showCode ? 'Hide' : 'Reveal'}
-            </Button>
-          </div>
-        ) : (
-          <p className="text-xs text-muted-foreground">No guest passcode configured yet — it will be auto-generated on first use.</p>
-        )}
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void handleChange()}
-            disabled={busy}
-          >
-            {busy ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="mr-1 h-3.5 w-3.5" />}
-            Change passcode
-          </Button>
-        </div>
-
-        {notice && (
-          <p className="flex items-center gap-1 text-xs text-emerald-400">
-            <CheckCircle2 className="size-3.5" />
-            {notice}
-          </p>
-        )}
-      </div>
-    </div>
   );
 }
 

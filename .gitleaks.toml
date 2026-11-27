@@ -1,0 +1,56 @@
+# Secret scanning — .gitleaks.toml
+#
+# `gitleaks dir . --config .gitleaks.toml` scans the WORKING TREE (CI runs it on
+# every push and pull request). The default rule set is extended with the exact
+# credential shapes this app uses, so a leaked mail key, Telegram token, Convex
+# deploy key or JWT private key can never be committed unnoticed.
+#
+# NOTE: the scan is intentionally working-tree only. Rotated credentials still
+# exist in old commits (the repository history predates this policy), so a
+# full-history scan would fail forever on already-rotated values; rewriting
+# history is a separate, explicit operation.
+
+title = "BINARY AI secret scanning"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "binary-ai-mail-api-key"
+description = "BINARY AI mail-channel API key"
+regex = '''fb_email_[A-Za-z0-9]{16,}'''
+tags = ["key", "mail"]
+
+[[rules]]
+id = "telegram-bot-token"
+description = "Telegram bot token"
+regex = '''\b\d{8,10}:[A-Za-z0-9_-]{35}\b'''
+tags = ["key", "telegram"]
+
+[[rules]]
+id = "convex-deploy-key"
+description = "Convex deploy key"
+regex = '''(prod|dev):[a-z0-9-]+\.convex\.(cloud|site)\|[A-Za-z0-9+/=_-]{20,}'''
+tags = ["key", "convex"]
+
+[[rules]]
+id = "private-rsa-jwk"
+description = "RSA private JWK (the JWT signing key)"
+regex = '''"d"\s*:\s*"[A-Za-z0-9_-]{40,}"'''
+tags = ["key", "jwt"]
+
+[allowlist]
+description = "Placeholders, the documented template, and throwaway test secrets only"
+paths = [
+  # Documented placeholders only — no values are ever written here.
+  '''^\.env\.example$''',
+  # Throwaway values the real backend modules need during the test run; the
+  # file explicitly never overrides a developer's ambient secrets.
+  '''^src/test/setup\.ts$''',
+  # Build output is generated from the same sources the scan already covers.
+  '''^dist/''',
+]
+regexes = [
+  # `<your-value-here>` style placeholders in docs and comments.
+  '''your[-_ ].*[-_ ]here''',
+]

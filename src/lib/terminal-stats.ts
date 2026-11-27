@@ -34,7 +34,9 @@ export interface SessionStats {
 
 /** Settled-trade P&L summary since `since` (the session window start). */
 export function computePnlToday(trades: TradeLike[], since: number): SessionStats {
-  const today = trades.filter((x) => x.status !== "open" && x.openedAt >= since);
+  const today = trades.filter(
+    (x) => x.status !== "open" && x.status !== "void" && x.openedAt >= since,
+  );
   const wins = today.filter((x) => x.status === "win").length;
   const losses = today.length - wins;
   const net = today.reduce((s, x) => s + x.result, 0);
@@ -69,7 +71,7 @@ export function sessionPnlByBroker(
     { label: string; count: number; wins: number; net: number }
   >();
   for (const tr of trades) {
-    if (tr.status === "open" || tr.openedAt < since) continue;
+    if (tr.status === "open" || tr.status === "void" || tr.openedAt < since) continue;
     const id = tr.broker ?? "unknown";
     const g = groups.get(id) ?? { label: tr.brokerLabel ?? id.toUpperCase(), count: 0, wins: 0, net: 0 };
     g.count += 1;
@@ -92,7 +94,9 @@ export function sessionPnlByBroker(
 
 /** All-time win rate across settled trades. */
 export function computeAllTimeWinRate(trades: TradeLike[]): number {
-  const settled = trades.filter((x) => x.status !== "open");
+  const settled = trades.filter(
+    (x) => x.status !== "open" && x.status !== "void",
+  );
   const wins = settled.filter((x) => x.status === "win").length;
   return settled.length ? (wins / settled.length) * 100 : 0;
 }

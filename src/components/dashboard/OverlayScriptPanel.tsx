@@ -5,12 +5,9 @@ import {
   buildOverlayUserscript,
   OVERLAY_SCRIPT_FILENAME,
 } from "@/lib/overlay-script";
-import {
-  httpOrigin,
-  maskToken,
-} from "@/components/dashboard/BalanceBridgePanel";
+import { httpOrigin, maskToken } from "@/lib/bridge-format";
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   Check,
@@ -111,11 +108,6 @@ export function OverlayScriptPanel({ t }: { t: TradingTerminal }) {
   const [managers, setManagers] = useState(() =>
     detectUserscriptManagers(window),
   );
-  useEffect(() => {
-    if (!open) return;
-    setManagers(detectUserscriptManagers(window));
-  }, [open]);
-
   const token = pendingToken ?? tokenInfo?.token ?? null;
   const hasToken = !!token;
 
@@ -221,7 +213,13 @@ export function OverlayScriptPanel({ t }: { t: TradingTerminal }) {
       {/* Header — always visible */}
       <button
         type="button"
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => {
+          const next = !open;
+          setOpen(next);
+          // Detection runs in the event handler (not an effect): an extension
+          // can be installed at any moment, so refresh on every open.
+          if (next) setManagers(detectUserscriptManagers(window));
+        }}
         className="flex w-full items-center gap-2.5 px-3.5 py-2.5 text-left transition-colors hover:bg-violet-400/5"
       >
         <span className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-violet-500/10 text-violet-300">

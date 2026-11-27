@@ -2,7 +2,6 @@ import { httpActionGeneric, httpRouter } from "convex/server";
 import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { auth } from "./auth";
-import { BrokerMismatchError } from "./trading/brokerActions";
 import { BROKERS, normalizeBalance } from "./lib/constants";
 
 /**

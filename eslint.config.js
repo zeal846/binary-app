@@ -6,8 +6,16 @@ import tseslint from "typescript-eslint";
 import eslintConfigPrettier from "eslint-config-prettier/flat";
 
 export default tseslint.config(
-  // `src/convex/_generated` is machine-generated (Convex codegen).
-  { ignores: ["dist", "coverage", "src/convex/_generated"] },
+  {
+    ignores: [
+      "dist",
+      "coverage",
+      // Machine-generated (Convex codegen).
+      "src/convex/_generated",
+      // Vendored Vly toolbar bundle — third-party code, not part of this app.
+      "vly-toolbar-readonly.tsx",
+    ],
+  },
   {
     extends: [
       js.configs.recommended,
@@ -24,30 +32,18 @@ export default tseslint.config(
       "react-refresh": reactRefresh,
     },
     rules: {
+      // Full react-hooks v7 rule set at its real severity — no downgrades.
       ...reactHooks.configs.recommended.rules,
       "react-refresh/only-export-components": [
         "warn",
         { allowConstantExport: true },
       ],
-
-      // ── Documented baseline ────────────────────────────────────────────
-      // The existing UI code predates these advisory rules (react-hooks v7
-      // compiler checks, unused-binding hygiene, explicit-any). They stay
-      // VISIBLE as warnings so the backlog can be paid down incrementally,
-      // but they no longer fail CI on untouched, pre-existing files. The
-      // correctness gates — tests, typecheck, build — remain hard failures.
-      "react-hooks/refs": "warn",
-      "react-hooks/purity": "warn",
-      "react-hooks/set-state-in-effect": "warn",
-      "react-hooks/static-components": "warn",
-      "react-hooks/immutability": "warn",
+      // Unused bindings are errors, with the usual underscore escape hatch
+      // for intentionally unused arguments/destructured names.
       "@typescript-eslint/no-unused-vars": [
-        "warn",
-        { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
+        "error",
+        { argsIgnorePattern: "^_", varsIgnorePattern: "^_", destructuredArrayIgnorePattern: "^_" },
       ],
-      "@typescript-eslint/no-explicit-any": "warn",
-      "no-useless-escape": "warn",
-      "no-control-regex": "warn",
     },
   },
 );

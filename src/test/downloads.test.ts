@@ -98,7 +98,7 @@ describe("Desktop downloads (real backend)", () => {
   it("_activate accepts the real password once, is idempotent, and rejects wrong keys", async () => {
     const { t, harness } = await seedOperator();
 
-    const res = await harness.action(api.downloads.request, {
+    await harness.action(api.downloads.request, {
       os: "macos",
       email: SUB_EMAIL,
       appUrl: "https://app.example.com",

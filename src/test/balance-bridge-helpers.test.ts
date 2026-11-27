@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { httpOrigin, maskToken } from "@/components/dashboard/BalanceBridgePanel";
+import { httpOrigin, maskToken } from "@/lib/bridge-format";
 import { describe, expect, it } from "vitest";
 
 /**

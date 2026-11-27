@@ -24,6 +24,27 @@ crons.cron(
 crons.cron("queue-alerts", "* * * * *", internal.alerts.alertCron);
 crons.cron("dispatch-alerts", "* * * * *", internal.alertDispatch.dispatchAlerts);
 
+// Settlement sweep — every 2 minutes, close trades whose terminal never came
+// back to settle them (closed tab, lost connection, failed strike capture).
+// A trade left open blocks its owner's next entry, so this is the safety net
+// behind the client-triggered settlement.
+crons.cron(
+  "settle-stale-trades",
+  "*/2 * * * *",
+  internal.trading.settle.settleStale,
+  {},
+);
+
+// Telegram retention — every hour, DELETE the app's own bot/channel messages
+// once they pass the retention window (default 24h, inside Telegram's 48h
+// delete limit). Keeps trading data out of the Telegram chat + channel.
+crons.cron(
+  "telegram-message-purge",
+  "41 * * * *",
+  internal.telegramRetention.purgeTelegramMessages,
+  {},
+);
+
 // Desktop activation passwords: every unused key auto-expires 72 hours after
 // issue. This hourly sweep tags the stale rows EXPIRED and emails + Telegram-
 // notifies the operator once per row. The lazy check inside `_activate`

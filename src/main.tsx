@@ -5,7 +5,6 @@
 (function patchPerformanceMeasure() {
   if (typeof Performance === "undefined") return;
   const nativeMeasure = Performance.prototype.measure;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   Performance.prototype.measure = function (this: Performance, name: string, startMarkOrOptions?: string | PerformanceMeasureOptions, endMark?: string): PerformanceMeasure {
     try {
       return nativeMeasure.call(this, name, startMarkOrOptions, endMark);

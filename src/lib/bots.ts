@@ -24,7 +24,6 @@ import type { Candle } from "./market";
 import type { ParsedSignal } from "./telegram-signal-parser";
 import { isSignalFresh, validateSignal } from "./telegram-signal-parser";
 import type { AgentVote, Vote } from "./signal-engine";
-import { volatilityRatioOf } from "./signal-engine";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -106,7 +105,6 @@ export const TELEGRAM_CHANNELS = [
 export const TELEGRAM_BOT_ID: BotId = "TELEGRAM_NLP";
 
 /** Minimum channels that must agree on direction for the signal to pass. */
-const TELEGRAM_MIN_CHANNEL_AGREEMENT = 1;
 
 /**
  * FALSE-POSITIVE PREVENTION for Telegram bot:
@@ -256,7 +254,6 @@ export function runNeuralNetworkBot(ctx: BotExecutionContext): BotResult {
 
   // --- Neural analysis: multi-indicator fusion ---
   const closes = candles.map((c) => c.close);
-  const lastClose = closes[closes.length - 1];
 
   // EMA crossover (8/21)
   const ema8 = computeEma(closes, 8);

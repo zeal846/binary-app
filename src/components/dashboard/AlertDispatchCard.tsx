@@ -83,7 +83,6 @@ function StatusPill({
   status: AlertRow["emailStatus"] | AlertRow["telegramStatus"];
   icon: "mail" | "send";
 }) {
-  const Icon = icon === "mail" ? Mail : Send;
   if (status === "sent") {
     return (
       <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-400/10 px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider text-emerald-300">

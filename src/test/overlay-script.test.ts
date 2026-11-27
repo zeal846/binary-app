@@ -1,7 +1,6 @@
 import { api, internal } from "@/convex/_generated/api";
 import { makeTestBackend } from "@/test/convex-helpers";
 import {
-  brokerMatchLines,
   buildOverlayUserscript,
   hasUnstampedPlaceholders,
 } from "@/lib/overlay-script";
@@ -430,7 +429,7 @@ describe("overlay userscript runtime (real DOM)", () => {
   });
 
   it("closes to the B pill and reopens on click", async () => {
-    const { dom, root, click, host } = bootOverlay(ledgerAccounts());
+    const { dom, root, click } = bootOverlay(ledgerAccounts());
     await tick();
     await tick();
 

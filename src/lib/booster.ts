@@ -24,6 +24,7 @@
  */
 
 import type { AgentVote } from "@/lib/signal-engine";
+import type { TradeStatusLike } from "@/lib/trade-outcome";
 
 export const BOOSTER_DEFAULTS = {
   /** Master toggle. */
@@ -82,7 +83,7 @@ export interface BoosterSignalLike {
 export interface BoosterTradeLike {
   id: string;
   direction: string;
-  status: "open" | "win" | "loss";
+  status: TradeStatusLike;
   broker: string;
   accountType: string;
   /** Real expiry of the trade (seconds) — keys the per-timeframe blend. */
@@ -108,7 +109,7 @@ function agentAccuracy(
   for (const s of signals) {
     if (!s.tradeId) continue;
     const trade = byId.get(s.tradeId);
-    if (!trade || trade.status === "open") continue;
+    if (!trade || trade.status === "open" || trade.status === "void") continue;
     if (broker !== "all" && trade.broker !== broker) continue;
     if (accountType !== "all" && trade.accountType !== accountType) continue;
     // Optional per-timeframe slice — only trades on the ACTIVE timeframe.
@@ -374,7 +375,7 @@ export function resetBreaker(): BreakerState {
  * every settlement, with no mock, no client-side drift and no lost state.
  */
 export function deriveBreakerState(
-  settledAsc: { status: "open" | "win" | "loss"; closedAt?: number }[],
+  settledAsc: { status: TradeStatusLike; closedAt?: number }[],
   maxLossStreak = BOOSTER_DEFAULTS.maxLossStreak,
   cooldownMs = BOOSTER_DEFAULTS.cooldownMs,
 ): BreakerState {

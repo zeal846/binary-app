@@ -47,6 +47,7 @@ import type * as subscriptionSend from "../subscriptionSend.js";
 import type * as subscriptions from "../subscriptions.js";
 import type * as support from "../support.js";
 import type * as telegramIngest from "../telegramIngest.js";
+import type * as telegramRetention from "../telegramRetention.js";
 import type * as telegramTest from "../telegramTest.js";
 import type * as trading_accounts from "../trading/accounts.js";
 import type * as trading_balanceBridge from "../trading/balanceBridge.js";
@@ -108,6 +109,7 @@ declare const fullApi: ApiFromModules<{
   subscriptions: typeof subscriptions;
   support: typeof support;
   telegramIngest: typeof telegramIngest;
+  telegramRetention: typeof telegramRetention;
   telegramTest: typeof telegramTest;
   "trading/accounts": typeof trading_accounts;
   "trading/balanceBridge": typeof trading_balanceBridge;

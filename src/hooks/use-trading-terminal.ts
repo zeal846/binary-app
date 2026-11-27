@@ -73,7 +73,6 @@ import {
   computeOrdersToday,
   computePnlToday,
   getStartOfToday,
-  round2,
 } from "@/lib/terminal-stats";
 import {
   STRATEGIES,
@@ -220,7 +219,9 @@ export function useTradingTerminal() {
   // Per-bot settled trades (from the global trades list, filtered by bot).
   // We check the agents array on each trade to attribute it to a bot.
   const botSettledTrades = useMemo(() => {
-    const settled = trades.filter((tr) => tr.status !== "open");
+    const settled = trades.filter(
+      (tr) => tr.status !== "open" && tr.status !== "void",
+    );
     const matchBot = (tr: typeof trades[number], name: string): boolean => {
       const ext = tr as unknown as Record<string, unknown>;
       // Check the agents array for the bot name
@@ -271,7 +272,14 @@ export function useTradingTerminal() {
   const [liveEnabled, setLiveEnabledState] = useState(false);
   const [liveVotes, setLiveVotes] = useState<AgentVote[] | null>(null);
   const [liveMeta, setLiveMeta] = useState<LiveBrainMeta | null>(null);
-  const persistedSignals = useQuery(api.signals.list) ?? [];
+  const persistedSignalsQuery = useQuery(api.signals.list);
+  // Memoised so the derived arrays below keep a stable identity across
+  // renders (a fresh `?? []` on every render would re-run every dependent
+  // memo).
+  const persistedSignals = useMemo(
+    () => persistedSignalsQuery ?? [],
+    [persistedSignalsQuery],
+  );
   const persistedGuardsQuery = useQuery(api.guardEvents.list);
   const persistedGuards = useMemo(
     () => persistedGuardsQuery ?? [],
@@ -297,13 +305,13 @@ export function useTradingTerminal() {
     };
     // Populate only if the signal matches the selected pair (or has no pair
     // constraint, in which case it applies to the active pair by default).
-    const activePair = pairRef.current ?? TRADE_PAIR;
+    const activePair = pairState;
     const pairMatch = !parsed.asset || parsed.asset === activePair;
     // Populate only if the signal matches the selected timeframe.
-    const activeTf = timeframeRef.current.id;
+    const activeTf = timeframeId;
     const tfMatch = !parsed.timeframe || parsed.timeframe === activeTf;
     return pairMatch && tfMatch ? parsed : null;
-  }, [telegramSignalQuery]);
+  }, [telegramSignalQuery, pairState, timeframeId]);
 
   // --- Gateway, sessions + news gates ----------------------------------------
   const [gateway, setGatewayState] = useState<"auto" | "vly" | "openrouter">("auto");
@@ -352,6 +360,9 @@ export function useTradingTerminal() {
   // Latest agent vote board — stored so the per-agent display can compute
   // composite scores (win rate × confidence) without re-running recompute.
   const boardRef = useRef<AgentVote[]>([]);
+  // The same board mirrored into state for RENDER (the ref is for callbacks):
+  // reading a ref during render is what the react-hooks/refs rule forbids.
+  const [agentBoard, setAgentBoard] = useState<AgentVote[]>([]);
   // Direction quality + stability — the machine only leaves standby when the
   // voted direction passes the pair/timeframe quality gate (chop filter,
   // selected-timeframe trend alignment, higher-timeframe structure) AND the
@@ -524,7 +535,9 @@ export function useTradingTerminal() {
 
   // --- Win-Rate Booster context (pure derivation from REAL settled trades) ---
   const boosterContext = useMemo(() => {
-    const settled = trades.filter((tr) => tr.status !== "open");
+    const settled = trades.filter(
+      (tr) => tr.status !== "open" && tr.status !== "void",
+    );
     const settledAsc = [...settled].sort(
       (a, b) => (a.closedAt ?? a.openedAt) - (b.closedAt ?? b.openedAt),
     );
@@ -569,7 +582,7 @@ export function useTradingTerminal() {
   // The single agent with the highest composite clears both trade gate
   // and booster gate when ON or OFF.
   const agentBoardDisplay = useMemo(() => {
-    const currentBoard = boardRef.current;
+    const currentBoard = agentBoard;
     if (currentBoard.length === 0) return [];
     // Compute per-agent win rate from signal log
     const accMap = new Map<string, { correct: number; total: number }>();
@@ -601,7 +614,7 @@ export function useTradingTerminal() {
         };
       })
       .sort((a, b) => b.composite - a.composite);
-  }, [signalLog]);
+  }, [signalLog, agentBoard]);
 
   /**
    * Feed-mode gate shared by the engine loop + manual clicks (the backend
@@ -694,7 +707,7 @@ export function useTradingTerminal() {
   // The execution gate is the user-selectable Confidence Consensus Guide —
   // it gates BOTH manual (physical clicks) and auto (non-physical clicks).
   const threshold = confidenceGate;
-  const payoutPct = payoutForTimeframeIndex(timeframeIndex, pairRef.current);
+  const payoutPct = payoutForTimeframeIndex(timeframeIndex, pairState);
 
   // Adaptive dissent cap — the live volatility ratio scales the user's
   // max-opposition setting: choppy markets tighten the cap, calm markets
@@ -1033,6 +1046,19 @@ export function useTradingTerminal() {
     setSessionStartAt,
     setStrategyId,
     setConfidenceGuideEnabled,
+    broker,
+    timeframeId,
+    setConfidenceByBroker,
+    setConfidenceByTimeframe,
+    setDailyOrderBudgetEnabled,
+    setHistoryModeFilter,
+    setMaxDissent,
+    setMaxDissentByBroker,
+    setMaxDissentByTimeframe,
+    setPlaybackSpeed,
+    setScanMode,
+    setSpikeGuardEnabled,
+    setSpikeVolThreshold,
   ]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
@@ -1165,6 +1191,7 @@ export function useTradingTerminal() {
     }
     signalRef.current = sig;
     boardRef.current = board;
+    setAgentBoard(board);
     setSignal(sig);
     pushLog(sig, live ? "live" : "heuristic");
 
@@ -1257,7 +1284,7 @@ export function useTradingTerminal() {
       liveBusyRef.current = false;
     }
     recompute();
-  }, [liveEnsemble, recompute]);
+  }, [liveEnsemble, recompute, telegramSignal]);
 
   const toggleLiveBrain = useCallback(() => {
     const next = !liveEnabledRef.current;
@@ -2083,7 +2110,15 @@ export function useTradingTerminal() {
         setPlacing(false);
       }
     },
-    [place, routeToBroker, dispatchBrokerAction, forwardToEaBridge, forwardToHeadwayBridge],
+    [
+      place,
+      routeToBroker,
+      dispatchBrokerAction,
+      forwardToEaBridge,
+      forwardToHeadwayBridge,
+      subscriptionAccess,
+      volatilityRatio,
+    ],
   );
 
   const resetBalance = useCallback(() => {

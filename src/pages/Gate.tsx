@@ -120,13 +120,13 @@ export default function Gate() {
   const [subLoading, setSubLoading] = useState(false);
   const [subError, setSubError] = useState<string | null>(null);
   // Subscriber EmailOTP step — after passcode validation, an OTP is sent.
-  const [subOtpPhase, setSubOtpPhase] = useState(false);
-  const [subOtp, setSubOtp] = useState("");
-  const [subOtpSending, setSubOtpSending] = useState(false);
-  const [subOtpVerifying, setSubOtpVerifying] = useState(false);
-  const [subOtpError, setSubOtpError] = useState<string | null>(null);
+  // Only the setters participate in the OTP flow state machine here — the
+  // values themselves are driven by the auth provider's OTP step.
+  const [, setSubOtpPhase] = useState(false);
+  const [, setSubOtp] = useState("");
+  const [, setSubOtpSending] = useState(false);
+  const [, setSubOtpError] = useState<string | null>(null);
   const sendSubscriberOtp = useMutation(api.subscriptions.sendSubscriberOtp);
-  const verifySubscriberOtp = useMutation(api.subscriptions.verifySubscriberOtp);
 
   // Subscribe popup (from the thumbnail).
   const [subscribeOpen, setSubscribeOpen] = useState(false);

@@ -336,7 +336,7 @@ export function computeAgentAccuracy(
   for (const s of signals) {
     if (!s.tradeId) continue;
     const trade = byId.get(s.tradeId);
-    if (!trade || trade.status === "open") continue;
+    if (!trade || trade.status === "open" || trade.status === "void") continue;
     if (broker !== "all" && trade.broker !== broker) continue;
     if (acctType !== "all" && trade.accountType !== acctType) continue;
     for (const a of s.agents) {

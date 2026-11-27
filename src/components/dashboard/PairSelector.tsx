@@ -4,7 +4,6 @@ import { ChevronDown, Check } from "lucide-react";
 import {
   OTC_PAIRS,
   getPairConfig,
-  type PairConfig,
 } from "@/convex/lib/constants";
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
 

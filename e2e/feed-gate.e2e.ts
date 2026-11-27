@@ -27,7 +27,6 @@ const EMAIL = `gate.${Date.now()}@binary.ai`;
 const PASSWORD = "FeedGateE2e1!";
 const DASHBOARD_MARKER = "BINARY AI v1";
 
-const FEED_SIMULATED_TITLE = "Offline deterministic feed";
 const FEED_LIVE_TITLE = "Stream real XAU/USD gold prices (server polled)";
 const GATE_SIM_MSG =
   "The simulated feed only works on the local demo account — switch to the demo account or toggle the live feed.";

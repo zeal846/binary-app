@@ -238,14 +238,3 @@ export function GuestCodeDialog({
     </Dialog>
   );
 }
-
-/** Helper used by callers — fire-and-forget toast on send errors. */
-export async function requestGuestCodeToast(
-  requestCode: () => Promise<{ sent: boolean }>,
-) {
-  try {
-    await requestCode();
-  } catch (e) {
-    toast.error(e instanceof Error ? e.message : "Failed to send the code.");
-  }
-}

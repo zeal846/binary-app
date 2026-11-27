@@ -375,6 +375,7 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
       (tr) =>
         String(tr.accountId) === String(acc._id) &&
         tr.status !== "open" &&
+        tr.status !== "void" &&
         tr.closedAt != null &&
         tr.closedAt > acc.syncedAt!,
     ).length;

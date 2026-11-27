@@ -13,8 +13,8 @@ import {
 } from "./_generated/server";
 import { rateLimiter } from "./rateLimiter";
 import { getCurrentUser } from "./users";
-import { trySendCodeEmail, trySendTextEmail } from "./lib/email";
 import { sendWhatsAppMessage } from "./lib/whatsapp";
+import { trySendCodeEmail } from "./lib/email";
 import { decryptSecret, encryptSecret } from "./lib/crypto";
 import type { Id } from "./_generated/dataModel";
 
@@ -1138,7 +1138,6 @@ export const requestGuestPasscodeReset = action({
     }, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", 32);
     const resetLink = `${typeof window !== "undefined" ? window.location.origin : ""}/gate?resetGuest=1&token=${resetToken}`;
     const subject = "Guest passcode reset link";
-    const body = `Your guest passcode reset link: ${resetLink}\n\nYour new reusable passcode: ${code.code}\n\nClick the link above to go to the home page, then access the auth page and click \'Continue as guest\' with your valid passphrase to use this passcode.`;
     
     const targets = await ctx.runQuery(internal.operator._operatorEmails, {});
     const emails = targets.emails.length > 0 ? targets.emails : [];
@@ -1450,7 +1449,9 @@ export const subscriberLedgers = query({
         .query("trades")
         .withIndex("by_user", (q) => q.eq("userId", user._id))
         .collect();
-      const closed = settled.filter((tr) => tr.status !== "open");
+      const closed = settled.filter(
+        (tr) => tr.status !== "open" && tr.status !== "void",
+      );
       const net = closed.reduce((sum, tr) => sum + (tr.result ?? 0), 0);
       let lastActivityAt: number | null = null;
       for (const tr of settled) {

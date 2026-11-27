@@ -16,7 +16,6 @@ import {
   Loader2,
   Radio,
   Route,
-  XCircle,
   Zap,
 } from "lucide-react";
 import { useMemo } from "react";

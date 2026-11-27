@@ -18,11 +18,17 @@ import { sendWhatsAppMessage } from "./lib/whatsapp";
  * Telegram channel (optional — never mocked: skipped when not configured).
  * Exported so the desktop-download lifecycle (activation + expiry
  * notifications) can push to the same app channel the alert pipeline uses.
+ *
+ * Returns the Bot API result including the posted message id, so the caller
+ * can record it and the retention job can DELETE the message from the chat /
+ * channel again (Telegram lets a bot delete its own messages for 48 hours).
  */
-export async function sendTelegramMessage(text: string): Promise<boolean> {
+export async function sendTelegramMessageDetailed(
+  text: string,
+): Promise<{ sent: boolean; messageId?: number }> {
   const token = process.env.TELEGRAM_BOT_TOKEN;
   const chatId = process.env.TELEGRAM_CHAT_ID;
-  if (!token || !chatId) return false;
+  if (!token || !chatId) return { sent: false };
   try {
     // Sanitize for Telegram's HTML parse mode (box-drawing text is safe).
     const safe = text
@@ -40,9 +46,56 @@ export async function sendTelegramMessage(text: string): Promise<boolean> {
       }),
     });
     if (!res.ok) throw new Error(`Telegram HTTP ${res.status}`);
-    return true;
+    const data = (await res.json().catch(() => null)) as {
+      ok?: boolean;
+      result?: { message_id?: number };
+    } | null;
+    const messageId = data?.result?.message_id;
+    return {
+      sent: true,
+      messageId: typeof messageId === "number" ? messageId : undefined,
+    };
   } catch {
-    return false;
+    return { sent: false };
+  }
+}
+
+/** Boolean-only Telegram send (callers that do not track the message id). */
+export async function sendTelegramMessage(text: string): Promise<boolean> {
+  return (await sendTelegramMessageDetailed(text)).sent;
+}
+
+/**
+ * Delete one message this bot posted to the configured chat/channel.
+ * `gone` means Telegram reports it already removed or no longer deletable —
+ * either way there is nothing left for the retention job to do.
+ */
+export async function deleteTelegramMessage(
+  messageId: number,
+): Promise<{ deleted: boolean; gone: boolean }> {
+  const token = process.env.TELEGRAM_BOT_TOKEN;
+  const chatId = process.env.TELEGRAM_CHAT_ID;
+  if (!token || !chatId) return { deleted: false, gone: false };
+  try {
+    const res = await fetch(`https://api.telegram.org/bot${token}/deleteMessage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chat_id: chatId, message_id: messageId }),
+    });
+    if (res.ok) return { deleted: true, gone: false };
+    const data = (await res.json().catch(() => null)) as {
+      description?: string;
+    } | null;
+    const description = (data?.description ?? "").toLowerCase();
+    // Terminal states: the message no longer exists, or Telegram refuses the
+    // delete (too old / not an admin anymore). Retrying cannot help.
+    const gone =
+      description.includes("message to delete not found") ||
+      description.includes("message can't be deleted") ||
+      description.includes("message identifier is not specified");
+    return { deleted: false, gone };
+  } catch {
+    return { deleted: false, gone: false };
   }
 }
 
@@ -86,13 +139,17 @@ export const dispatchAlerts = internalAction({
         await sendWhatsAppMessage(`📊 ${row.subject}\n\n${row.body}`);
       }
       let telegramStatus: "sent" | "failed" | "skipped" = "skipped";
+      let telegramMessageId: number | undefined;
       if (enabled && process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
-        telegramStatus = (await sendTelegramMessage(row.body)) ? "sent" : "failed";
+        const tg = await sendTelegramMessageDetailed(row.body);
+        telegramStatus = tg.sent ? "sent" : "failed";
+        telegramMessageId = tg.messageId;
       }
       await ctx.runMutation(internal.alerts._markDispatched, {
         id: row._id,
         emailStatus,
         telegramStatus,
+        telegramMessageId,
         at,
       });
       dispatched += 1;

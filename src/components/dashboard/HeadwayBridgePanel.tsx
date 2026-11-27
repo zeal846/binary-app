@@ -114,7 +114,9 @@ export function HeadwayBridgePanel({ t }: { t: TradingTerminal }) {
 
   const [mode, setMode] = useState<SetupMode>("automatic");
   const [health, setHealth] = useState<Health | null>(null);
-  const [checking, setChecking] = useState(false);
+  // The mount check starts immediately, so `checking` begins true and the
+  // effect below never sets state synchronously.
+  const [checking, setChecking] = useState(true);
   const [autoSetupResult, setAutoSetupResult] = useState<{
     status: "idle" | "probing" | "found" | "not-found";
     url?: string;
@@ -127,7 +129,6 @@ export function HeadwayBridgePanel({ t }: { t: TradingTerminal }) {
   const [manualTp, setManualTp] = useState("");
 
   const checkHealth = useCallback(async () => {
-    setChecking(true);
     try {
       const result = await bridgeHealth();
       setHealth(result);
@@ -138,9 +139,26 @@ export function HeadwayBridgePanel({ t }: { t: TradingTerminal }) {
     }
   }, [bridgeHealth]);
 
+  // Mount check — the fetch runs in an async task and only sets state AFTER
+  // it awaits, so the effect body itself never triggers a cascading render.
   useEffect(() => {
-    void checkHealth();
-  }, [checkHealth]);
+    let cancelled = false;
+    void (async () => {
+      try {
+        const result = await bridgeHealth();
+        if (!cancelled) setHealth(result);
+      } catch {
+        if (!cancelled) {
+          setHealth({ connected: false, error: "Bridge server unreachable" });
+        }
+      } finally {
+        if (!cancelled) setChecking(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [bridgeHealth]);
 
   const runAutoSetup = useCallback(async () => {
     setAutoSetupResult({ status: "probing" });
@@ -241,7 +259,10 @@ export function HeadwayBridgePanel({ t }: { t: TradingTerminal }) {
           </span>
           <button
             type="button"
-            onClick={checkHealth}
+            onClick={() => {
+              setChecking(true);
+              void checkHealth();
+            }}
             disabled={checking}
             className="rounded-md border border-border p-1 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground disabled:opacity-50"
             title="Refresh status"

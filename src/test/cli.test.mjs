@@ -78,7 +78,7 @@ describe("CLI activate (real POST /activate round trip)", () => {
               activated: true,
               already: false,
               downloadId: "downloads:1",
-              launcherToken: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6",
+              launcherToken: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6", // gitleaks:allow — fake fixture
             }),
           );
         } else {
@@ -106,7 +106,7 @@ describe("CLI activate (real POST /activate round trip)", () => {
 
     // A wrong key fails loudly (HTTP 401 → thrown Error).
     await expect(
-      cli.cmdActivate({ site: server.site, os: "linux", password: "WrongKey-2026-Abc" }),
+      cli.cmdActivate({ site: server.site, os: "linux", password: "WrongKey-2026-Abc" }), // gitleaks:allow — wrong-key fixture
     ).rejects.toThrow(/Activation failed/);
     await server.close();
   });

@@ -170,7 +170,11 @@ export const _recordTradeOutcome = internalMutation({
   args: { tradeId: v.id("trades") },
   handler: async (ctx, { tradeId }) => {
     const trade = await ctx.db.get(tradeId);
-    if (!trade || trade.status === "open") return { ok: false };
+    // Open trades have no outcome yet; a void trade has no market outcome at
+    // all (it was refunded), so neither may produce an outcome report.
+    if (!trade || trade.status === "open" || trade.status === "void") {
+      return { ok: false };
+    }
 
     const account = await ctx.db.get(trade.accountId);
     const brokerLabel = account?.brokerLabel ?? trade.broker.toUpperCase();
@@ -187,7 +191,8 @@ export const _recordTradeOutcome = internalMutation({
       .withIndex("by_user", (q) => q.eq("userId", trade.userId))
       .collect();
     const closed = settled.filter(
-      (x) => x.status !== "open" && x.openedAt >= since,
+      (x) =>
+        x.status !== "open" && x.status !== "void" && x.openedAt >= since,
     );
     const wins = closed.filter((x) => x.status === "win").length;
 
@@ -350,11 +355,11 @@ export const _snapshotSession = internalQuery({
     const windowTrades = allTrades.filter(
       (t) =>
         t.status !== "open" &&
+        t.status !== "void" &&
         t.openedAt >= since &&
         getActiveSessionIds(t.openedAt).some((id) => activeIds.has(id)),
     );
     const wins = windowTrades.filter((t) => t.status === "win").length;
-    const connected = await ctx.db.query("accounts").collect();
 
     return {
       now,
@@ -411,7 +416,8 @@ export const _snapshotMarketScore = internalQuery({
     const since = startOfUtcDay(now);
     const allTrades = await ctx.db.query("trades").collect();
     const settledToday = allTrades.filter(
-      (t) => t.status !== "open" && t.openedAt >= since,
+      (t) =>
+        t.status !== "open" && t.status !== "void" && t.openedAt >= since,
     );
     const wins = settledToday.filter((t) => t.status === "win").length;
 
@@ -455,8 +461,8 @@ export const _snapshotMarketScore = internalQuery({
       );
     }
 
-    const connected = await ctx.db.query("accounts").collect();
 
+    const connected = await ctx.db.query("accounts").collect();
     const maxDissent = dissentVals.length ? Math.max(...dissentVals) : null;
     const agentVoteSplit = recent.length
       ? { buyShare: buyShare, sellShare: sellShare }
@@ -568,7 +574,8 @@ export const _recordStandbyHold = internalMutation({
       .withIndex("by_user", (q) => q.eq("userId", guard.userId))
       .collect();
     const closed = settled.filter(
-      (x) => x.status !== "open" && x.openedAt >= since,
+      (x) =>
+        x.status !== "open" && x.status !== "void" && x.openedAt >= since,
     );
     const wins = closed.filter((x) => x.status === "win").length;
 
@@ -631,9 +638,15 @@ export const _markDispatched = internalMutation({
       v.literal("failed"),
       v.literal("skipped"),
     ),
+    // Message id returned by Telegram — lets the retention job delete the
+    // posted message again before Telegram's 48-hour delete window closes.
+    telegramMessageId: v.optional(v.number()),
     at: v.number(),
   },
-  handler: async (ctx, { id, emailStatus, telegramStatus, at }) => {
+  handler: async (
+    ctx,
+    { id, emailStatus, telegramStatus, telegramMessageId, at },
+  ) => {
     const row = await ctx.db.get(id);
     if (!row) return;
     await ctx.db.patch(id, {
@@ -642,7 +655,57 @@ export const _markDispatched = internalMutation({
       emailDeliveredAt: emailStatus === "sent" ? at : row.emailDeliveredAt,
       telegramDeliveredAt:
         telegramStatus === "sent" ? at : row.telegramDeliveredAt,
+      telegramMessageId:
+        typeof telegramMessageId === "number"
+          ? telegramMessageId
+          : row.telegramMessageId,
     });
+  },
+});
+
+/**
+ * Telegram messages still live in the chat/channel (not yet deleted). Oldest
+ * first so a backlog drains in order; rows past their retention window are
+ * returned to the purge job, which asks the Bot API to delete each one.
+ */
+export const _liveTelegramMessages = internalQuery({
+  args: { before: v.number(), limit: v.number() },
+  handler: async (ctx, { before, limit }) => {
+    const rows = await ctx.db
+      .query("alerts")
+      .withIndex("by_at", (q) => q.lt("at", before))
+      .take(limit * 10);
+    return rows
+      .filter((r) => typeof r.telegramMessageId === "number")
+      .slice(0, limit)
+      .map((r) => ({
+        id: r._id,
+        messageId: r.telegramMessageId as number,
+        attempts: r.telegramPurgeAttempts ?? 0,
+      }));
+  },
+});
+
+/** Record that a Telegram message was removed (or is gone for good). */
+export const _markTelegramPurged = internalMutation({
+  args: {
+    id: v.id("alerts"),
+    deleted: v.boolean(),
+    attempts: v.number(),
+    at: v.number(),
+  },
+  handler: async (ctx, { id, deleted, attempts, at }) => {
+    const row = await ctx.db.get(id);
+    if (!row) return;
+    if (deleted) {
+      await ctx.db.patch(id, {
+        telegramMessageId: undefined,
+        telegramPurgedAt: at,
+        telegramPurgeAttempts: attempts,
+      });
+    } else {
+      await ctx.db.patch(id, { telegramPurgeAttempts: attempts });
+    }
   },
 });
 

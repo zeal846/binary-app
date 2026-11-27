@@ -5,6 +5,7 @@ import type { BandStats, BoosterBand, BreakerState } from "@/lib/booster";
 import { BAND_LABEL } from "@/lib/booster";
 import { AGENT_PROFILES } from "@/lib/signal-engine";
 import { Activity, BrainCircuit, Lock, ShieldAlert, Unlock } from "lucide-react";
+import { useEffect, useState } from "react";
 
 /** One adaptive agent weight row for display. */
 export interface BoosterWeightRow {
@@ -12,7 +13,6 @@ export interface BoosterWeightRow {
   weight: number;
 }
 
-const bandOrder: BoosterBand[] = ["low", "medium", "highest"];
 
 export function BoosterCard({
   enabled,
@@ -27,12 +27,21 @@ export function BoosterCard({
   bandStats: BandStats[];
   breaker: BreakerState;
 }) {
+  // Wall clock for the cooldown badge — advanced by a timer, so no clock is
+  // ever read while rendering (react-hooks/purity).
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 15_000);
+    return () => window.clearInterval(id);
+  }, []);
   const notable = [...weights]
     .filter((w) => w.weight !== 1)
     .sort((a, b) => Math.abs(b.weight - 1) - Math.abs(a.weight - 1))
     .slice(0, 8);
-  const cooling = breaker.coolUntil > Date.now();
-  const coolMinLeft = cooling ? Math.max(1, Math.ceil((breaker.coolUntil - Date.now()) / 60_000)) : 0;
+  const cooling = breaker.coolUntil > now;
+  const coolMinLeft = cooling
+    ? Math.max(1, Math.ceil((breaker.coolUntil - now) / 60_000))
+    : 0;
 
   return (
     <Card className="border-border/60">

@@ -38,10 +38,13 @@ const DAY = 24 * 60 * 60 * 1000;
 const SIGNALS_TTL = 30 * DAY; // per-trade signal audit — 30 days visible history
 const GUARD_EVENTS_TTL = 14 * DAY; // standby-hold log
 const ALERTS_TTL = 14 * DAY; // delivered alert ledger
+const SETTLEMENT_TTL = 30 * DAY; // settlement seeds/strikes of CLOSED trades
+const TRADE_ROUTES_TTL = 90 * DAY; // routed broker-ticket audit trail
+const DOWNLOADS_TTL = 60 * DAY; // launcher rows (and their password hashes/blobs)
 const MAILBOX_TTL = 30 * DAY; // delivered operator-mailbox rows
 const MAILBOX_FAILED_TTL = 90 * DAY; // undelivered rows keep a longer failure trail
 const BROKER_ACTIONS_TTL = 7 * DAY; // completed/failed overlay commands
-const TELEGRAM_SIGNAL_TTL = 7 * DAY; // stale per-user singleton (freshness window is minutes)
+const TELEGRAM_SIGNAL_TTL = 1 * DAY; // stale per-user singleton (freshness window is minutes)
 const DOWNLOAD_FILE_GRACE = 7 * DAY; // launcher blob reclamation after expiry
 const DOWNLOAD_BLOCKED_TTL = 30 * DAY; // blocked launcher blob reclamation
 const AUTH_SESSION_GRACE = 60 * 60 * 1000; // keep sessions usable 1h past expiry
@@ -171,8 +174,79 @@ export const dailyRetention = internalMutation({
     }
 
     // -------------------------------------------------------------------
-    // 7. Auth material — expired sessions (with their refresh tokens) and
-    //    expired verification codes / dormant rate-limit rows.
+    // 7. Settlement ledger — the server-drawn seeds and captured strikes of
+    //    trades that are already CLOSED. Rows for still-open trades are the
+    //    live settlement state and are never touched. The trade row itself
+    //    stays (financial history); only the internal outcome material ages
+    //    out once the trade can no longer settle.
+    // -------------------------------------------------------------------
+    {
+      const rows = await ctx.db
+        .query("tradeSettlements")
+        .withIndex("by_created_at", (q) =>
+          q.lt("createdAt", now - SETTLEMENT_TTL),
+        )
+        .take(BATCH);
+      let n = 0;
+      for (const row of rows) {
+        const trade = await ctx.db.get(row.tradeId);
+        if (!trade) {
+          // Orphaned ledger row (the trade was purged with its owner).
+          await ctx.db.delete(row._id);
+          n++;
+          continue;
+        }
+        if (trade.status === "open") continue;
+        await ctx.db.delete(row._id);
+        n++;
+      }
+      purged.tradeSettlements = n;
+    }
+
+    // -------------------------------------------------------------------
+    // 8. Routed broker tickets — the trade-through audit trail ages out
+    //    after 90 days (the trade itself remains in the financial history).
+    // -------------------------------------------------------------------
+    {
+      const rows = await ctx.db
+        .query("tradeRoutes")
+        .withIndex("by_routed_at", (q) =>
+          q.lt("routedAt", now - TRADE_ROUTES_TTL),
+        )
+        .take(BATCH);
+      for (const row of rows) await ctx.db.delete(row._id);
+      purged.tradeRoutes = rows.length;
+    }
+
+    // -------------------------------------------------------------------
+    // 9. Desktop downloads — launcher rows (each holding an encrypted
+    //    activation password and a generated file) age out after 60 days
+    //    with their storage blob. Activated launcher rows keep their file
+    //    for the full window so a re-run still works.
+    // -------------------------------------------------------------------
+    {
+      const rows = await ctx.db
+        .query("downloads")
+        .withIndex("by_issued_at", (q) =>
+          q.lt("issuedAt", now - DOWNLOADS_TTL),
+        )
+        .take(BATCH);
+      let n = 0;
+      for (const row of rows) {
+        // An ACTIVATED launcher is a working install the owner may re-run at
+        // any time — it keeps its row (and file) forever. Only rows that can
+        // no longer be used are reclaimed.
+        if (row.status === "activated") continue;
+        if (row.storageId) await ctx.storage.delete(row.storageId);
+        await ctx.db.delete(row._id);
+        n++;
+      }
+      purged.downloads = n;
+    }
+
+    // -------------------------------------------------------------------
+    // 10. Auth material — expired sessions (with their refresh tokens) and
+    //     expired verification codes / dormant rate-limit rows.
     // -------------------------------------------------------------------
     {
       let n = 0;
@@ -253,6 +327,10 @@ export const pruneAuditLogs = internalMutation({
       if (row.emailStatus === "pending" || row.telegramStatus === "pending") {
         continue;
       }
+      // A row still holding a Telegram message id is the ONLY record of a
+      // message that must be deleted from the chat/channel — keep it until
+      // the Telegram retention job has actually removed it.
+      if (typeof row.telegramMessageId === "number") continue;
       await ctx.db.delete(row._id);
       alertsPurged++;
     }

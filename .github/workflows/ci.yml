@@ -100,6 +100,27 @@ jobs:
       - name: Build
         run: bun run build
 
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Pinned binary + pinned rule set: a credential added to the working tree
+      # (even in a docs file) fails the build instead of shipping.
+      - name: Install gitleaks
+        run: |
+          VERSION=8.28.0
+          curl -sSfL -o /tmp/gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+          tar -xzf /tmp/gitleaks.tar.gz -C /tmp gitleaks
+          /tmp/gitleaks version
+
+      - name: Scan the working tree for secrets
+        run: /tmp/gitleaks dir . --config .gitleaks.toml --redact --verbose --exit-code 1
+
   browser-smoke:
     name: Browser smoke test (Playwright)
     runs-on: ubuntu-latest

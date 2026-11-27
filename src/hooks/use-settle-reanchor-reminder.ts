@@ -57,7 +57,9 @@ export function useSettleReanchorReminder(
   const primed = useRef(false);
 
   useEffect(() => {
-    const settled = trades.filter((tr) => tr.status !== "open");
+    const settled = trades.filter(
+      (tr) => tr.status !== "open" && tr.status !== "void",
+    );
     const ids = new Set(settled.map((tr) => String(tr._id)));
 
     // Prime on mount — trades that already settled are never re-reminded.

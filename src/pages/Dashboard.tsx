@@ -47,7 +47,7 @@ export default function Dashboard() {
   const settledTrades = useMemo(
     () =>
       t.trades
-        .filter((tr) => tr.status !== "open")
+        .filter((tr) => tr.status !== "open" && tr.status !== "void")
         .sort((a, b) => a.openedAt - b.openedAt),
     [t.trades],
   );

@@ -9,6 +9,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { utcOffsetLabel, worldClockParts } from "@/lib/world-clock";
 
 /**
  * World clock — a live time-zone clock that belongs in page headers.
@@ -31,38 +32,6 @@ const UTC_OFFSETS = Array.from({ length: 27 }, (_, i) => i - 12); // -12..+14
 // under "All offsets" below).
 const COMMON_OFFSETS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 const STORAGE_KEY = "binary-ai-tz-offset";
-const MONTHS = [
-  "JAN",
-  "FEB",
-  "MAR",
-  "APR",
-  "MAY",
-  "JUN",
-  "JUL",
-  "AUG",
-  "SEP",
-  "OCT",
-  "NOV",
-  "DEC",
-];
-
-const pad = (n: number) => String(n).padStart(2, "0");
-
-/** Human label for a UTC offset: `UTC`, `UTC+2`, `UTC-5`. */
-export function utcOffsetLabel(offset: number) {
-  if (offset === 0) return "UTC";
-  return `UTC${offset > 0 ? "+" : ""}${offset}`;
-}
-
-/** Split a timestamp into time + date parts for a given UTC offset. */
-export function worldClockParts(now: number, offset: number) {
-  const d = new Date(now + offset * 3_600_000);
-  return {
-    time: `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`,
-    date: `${MONTHS[d.getUTCMonth()]}:${pad(d.getUTCDate())}:${d.getUTCFullYear()}`,
-  };
-}
-
 function loadOffset(): number {
   if (typeof window === "undefined") return 0;
   const raw = window.localStorage.getItem(STORAGE_KEY);

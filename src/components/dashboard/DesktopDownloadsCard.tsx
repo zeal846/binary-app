@@ -115,29 +115,31 @@ export function DesktopDownloadsCard() {
   const [change, setChange] = useState<Record<string, ChangeState>>({});
   // Ticks only while a 10-second change window is open — drives the countdown
   // and auto-hides the password the instant the window elapses.
-  const [tick, setTick] = useState(0);
+  // Wall clock for the countdowns. It is advanced by the same interval that
+  // drives the change-window tick, so no clock is ever read during render.
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
     const hasOpenWindow = Object.values(change).some((c) => c.step === "edit");
     if (!hasOpenWindow) return;
-    const id = window.setInterval(() => setTick((t) => t + 1), 250);
+    const id = window.setInterval(() => {
+      const at = Date.now();
+      setNowMs(at);
+      // Auto-close every change window whose 10 seconds elapsed — the password
+      // hides again and no email is sent unless it was applied in time.
+      const expired = Object.entries(change)
+        .filter(([, c]) => c.step === "edit" && at > c.visibleUntil)
+        .map(([key]) => key);
+      if (expired.length === 0) return;
+      setChange((prev) => {
+        const next = { ...prev };
+        for (const key of expired) delete next[key];
+        return next;
+      });
+      toast("Change window closed — the password is hidden again.");
+    }, 250);
     return () => window.clearInterval(id);
   }, [change]);
-
-  // Auto-close each change window when its 10 seconds elapse — the password
-  // hides again and no email is sent unless it was applied before the close.
-  useEffect(() => {
-    for (const [id, c] of Object.entries(change)) {
-      if (c.step === "edit" && Date.now() > c.visibleUntil) {
-        setChange((prev) => {
-          const next = { ...prev };
-          delete next[id];
-          return next;
-        });
-        toast("Change window closed — the password is hidden again.");
-      }
-    }
-  }, [tick, change]);
 
   const clearChange = (id: string) =>
     setChange((prev) => {
@@ -310,7 +312,7 @@ export function DesktopDownloadsCard() {
   };
 
   const remainingSecs = (visibleUntil: number) =>
-    Math.max(0, Math.ceil((visibleUntil - Date.now()) / 1000));
+    Math.max(0, Math.ceil((visibleUntil - nowMs) / 1000));
 
   return (
     <Card className="border-border/70 bg-card/60">

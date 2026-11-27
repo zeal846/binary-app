@@ -24,7 +24,9 @@ type ModeFilter = "all" | "auto" | "manual";
 
 /** All-time stats row with an equity sparkline. */
 export function StatsRow({ t }: { t: TradingTerminal }) {
-  const settled = t.trades.filter((x) => x.status !== "open");
+  const settled = t.trades.filter(
+    (x) => x.status !== "open" && x.status !== "void",
+  );
   const wins = settled.filter((x) => x.status === "win").length;
   const winRate = settled.length ? (wins / settled.length) * 100 : 0;
   const net = settled.reduce((s, x) => s + x.result, 0);

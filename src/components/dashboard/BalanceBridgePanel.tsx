@@ -1,5 +1,6 @@
 import { Kbd } from "@/components/ui/kbd";
 import { api } from "@/convex/_generated/api";
+import { httpOrigin, maskToken } from "@/lib/bridge-format";
 import { BROKERS } from "@/convex/lib/constants";
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
 import { formatUsd } from "@/lib/trading-utils";
@@ -38,26 +39,6 @@ import { toast } from "sonner";
 //   3. Re-anchor — press S anytime to match the active balance to the value
 //      shown in the broker's cabinet (the one number only the user can read).
 // ---------------------------------------------------------------------------
-
-export function httpOrigin(backendUrl: string | null | undefined): string {
-  const base = (
-    backendUrl && backendUrl.length
-      ? backendUrl
-      : typeof window !== "undefined"
-        ? window.location.origin
-        : ""
-  ).replace(/\/+$/, "");
-  // Functions API host (.convex.cloud) ≠ HTTP actions host (.convex.site).
-  if (/\.convex\.cloud$/i.test(base)) {
-    return base.replace(/\.convex\.cloud$/i, ".convex.site");
-  }
-  return base;
-}
-
-export function maskToken(token: string): string {
-  if (token.length <= 12) return "••••••••";
-  return `${token.slice(0, 6)}…${token.slice(-4)}`;
-}
 
 async function copyText(text: string): Promise<boolean> {
   try {

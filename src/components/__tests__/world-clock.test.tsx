@@ -3,7 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it } from "vitest";
 
 import { PoweredByShcs } from "@/components/PoweredByShcs";
-import { WorldClock, utcOffsetLabel, worldClockParts } from "@/components/WorldClock";
+import { WorldClock } from "@/components/WorldClock";
+import { utcOffsetLabel, worldClockParts } from "@/lib/world-clock";
 
 const TIME_RE = /^\d{2}:\d{2}:\d{2}$/;
 const DATE_RE = /^[A-Z]{3}:\d{2}:\d{4}$/;

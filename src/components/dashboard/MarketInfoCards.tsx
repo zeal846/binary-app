@@ -62,7 +62,7 @@ export function MarketSessionsCard({ t }: { t: TradingTerminal }) {
         return "bg-zinc-600/40";
     }
   };
-  const stateTag = (state: SessionState, s: (typeof sessions)[number]) => {
+  const stateTag = (state: SessionState) => {
     if (state === "opening") return `opens soon`;
     if (state === "closing") return `closing soon`;
     return null;
@@ -115,9 +115,9 @@ export function MarketSessionsCard({ t }: { t: TradingTerminal }) {
                     {s.region}
                   </span>
                 </p>
-                {stateTag(s.state, s) && (
+                {stateTag(s.state) && (
                   <span className="rounded-full border border-amber-400/40 bg-amber-400/10 px-1.5 py-0.5 text-[8px] font-extrabold uppercase tracking-wider text-amber-300">
-                    {stateTag(s.state, s)}
+                    {stateTag(s.state)}
                   </span>
                 )}
               </div>
