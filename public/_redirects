@@ -1,0 +1,5 @@
+# Cloudflare Pages SPA fallback — every client route serves index.html so
+# refresh and deep links resolve (no 404s). Handled automatically by Vercel /
+# Netlify / Render via their own config files; this file covers Cloudflare
+# Pages and any other static host that honors _redirects.
+/* /index.html 200

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" class="dark">
+
+<head>
+  <meta charset="UTF-8" />
+  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <!-- Anti-clone: never indexed, never followed — search-engine scrapers and
+       cache crawlers are told to leave the app alone. The backend (broker
+       logic, balances, activation, secrets) runs server-side in Convex and
+       never ships in this bundle anyway. -->
+  <meta name="robots" content="noindex, nofollow" />
+  <!-- preview reload marker -->
+  <title>BINARY AI · Gold OTC Binary Terminal</title>
+</head>
+
+
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+
+</html>

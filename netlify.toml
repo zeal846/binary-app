@@ -1,0 +1,21 @@
+# Netlify deployment — the app is a plain Vite SPA + Convex backend, so the
+# same repo deploys here with no Vercel lock-in. Import the GitHub repo and
+# this file is picked up automatically:
+#
+#   build command   : bun run build   (defined below)
+#   publish dir     : dist            (defined below)
+#   env var         : VITE_CONVEX_URL (add it in the Netlify dashboard)
+#
+# The backend (Convex functions, /activate, mail, Telegram, balances) runs in
+# your Convex deployment — Netlify only serves the web app.
+
+[build]
+  command = "bun run build"
+  publish = "dist"
+
+# SPA fallback — every client route (/landing, /auth, /dashboard, /download,
+# /analytics) serves index.html so refresh and deep links never 404.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200

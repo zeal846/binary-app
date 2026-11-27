@@ -1,0 +1,17 @@
+{
+  "name": "BINARY AI · Gold OTC Binary Terminal",
+  "short_name": "BINARY AI",
+  "description": "Multi-agent AI binary options terminal for Gold OTC — 8-agent consensus, fixed risk, no martingale.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    {
+      "src": "/logo.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

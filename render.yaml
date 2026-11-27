@@ -1,0 +1,16 @@
+# Render deployment — plain Vite SPA + Convex backend.
+# Import the GitHub repo; Render picks up this file automatically.
+#
+# Environment variables to set in the Render dashboard:
+#   VITE_CONVEX_URL = your Convex deployment URL
+
+services:
+  - type: web
+    name: binary-ai
+    runtime: static
+    buildCommand: bun run build
+    staticPublishPath: dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
