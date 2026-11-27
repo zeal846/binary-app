@@ -97,7 +97,11 @@ test.describe("gate → landing → auth funnel", () => {
   }) => {
     await unlockGate(page);
     await page.goto("/landing");
-    await page.getByRole("button", { name: /Launch the terminal/i }).click();
+    // The hero runs an infinite framer-motion animation, so Playwright's
+    // "stable" check never settles — dispatch the real click directly.
+    await page
+      .getByRole("button", { name: /Launch the terminal/i })
+      .click({ force: true });
 
     // The CTA opens the real chooser (auth follows from "existing accounts").
     await expect(
