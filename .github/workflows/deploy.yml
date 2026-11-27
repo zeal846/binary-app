@@ -59,8 +59,10 @@ jobs:
         run: bun install --frozen-lockfile
 
       # A bundle built without the backend URL renders but cannot reach Convex,
-      # so fail here with the fix instead of publishing a dead app.
+      # so fail here with the fix instead of publishing a dead app. With no
+      # host configured there is nothing to publish, so the guard stays quiet.
       - name: Require the Convex URL
+        if: env.VERCEL_TOKEN != '' || env.NETLIFY_AUTH_TOKEN != '' || env.CLOUDFLARE_API_TOKEN != '' || env.RENDER_DEPLOY_HOOK_URL != ''
         run: |
           if [ -z "$VITE_CONVEX_URL" ]; then
             echo "::error::VITE_CONVEX_URL is not set. Add it under Settings → Secrets and variables → Actions → Variables so the bundle can reach the Convex backend."
