@@ -25,6 +25,7 @@ import { expect, test } from "@playwright/test";
 import { ConvexClient } from "convex/browser";
 import { api } from "../src/convex/_generated/api";
 import {
+  E2E_BACKEND_ENABLED,
   E2E_CONVEX_URL,
   E2E_OPERATOR_EMAIL,
   E2E_OPERATOR_PASSPHRASE,
@@ -38,6 +39,15 @@ const PNG_1X1 = Buffer.from(
 
 const EMAIL = `payment.${Date.now()}@binary.ai`;
 const FULL_NAME = "Payment Journey User";
+
+// Needs both a live deployment and the operator credentials it drives.
+test.beforeEach(() => {
+  test.skip(!E2E_BACKEND_ENABLED, "E2E_CONVEX_URL is not configured");
+  test.skip(
+    !E2E_OPERATOR_PASSPHRASE,
+    "E2E_OPERATOR_PASSPHRASE is not configured",
+  );
+});
 
 test("send a passcode: payment receipt → backend confirm trigger → new code unlocks", async ({
   page,

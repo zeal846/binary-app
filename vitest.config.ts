@@ -13,6 +13,11 @@ export default defineConfig({
     environment: "node",
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx,mjs}"],
+    // The jsdom terminal journeys render the whole dashboard and mount timers;
+    // on a shared CI runner a single case can exceed the 5s default even
+    // though it passes locally. Give real work room instead of shrinking it.
+    testTimeout: 20_000,
+    hookTimeout: 20_000,
     coverage: {
       // Used by `bun run test:coverage` (CI coverage job). Instrumented via
       // the v8 provider; only source areas with tests are measured so the

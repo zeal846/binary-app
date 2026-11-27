@@ -16,7 +16,9 @@ const BASE_URL = process.env.E2E_BASE_URL ?? "http://localhost:5173";
 
 export default defineConfig({
   testDir: "./e2e",
-  testMatch: "**/*.e2e.ts",
+  // `.e2e.ts` journeys need a live backend; `.spec.ts` covers the static
+  // render/navigation smoke (the only part CI can run without credentials).
+  testMatch: ["**/*.e2e.ts", "**/*.spec.ts"],
   // The journey is inherently sequential — one subscriber, one code, one unlock.
   fullyParallel: false,
   workers: 1,

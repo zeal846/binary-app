@@ -15,6 +15,7 @@ import { expect, test } from "@playwright/test";
 import { ConvexClient } from "convex/browser";
 import { api } from "../src/convex/_generated/api";
 import {
+  E2E_BACKEND_ENABLED,
   E2E_CONVEX_URL,
   E2E_OPERATOR_EMAIL,
   E2E_OPERATOR_PASSPHRASE,
@@ -24,6 +25,15 @@ const CONSOLE_TITLE = "Terminal Operator Console";
 const DASHBOARD_MARKER = "BINARY AI v1";
 const OP_PASSWORD = "OperatorE2e1!";
 const SUB_PASSWORD = "SubscriberE2e1!";
+
+// Needs both a live deployment and the operator credentials it drives.
+test.beforeEach(() => {
+  test.skip(!E2E_BACKEND_ENABLED, "E2E_CONVEX_URL is not configured");
+  test.skip(
+    !E2E_OPERATOR_PASSPHRASE,
+    "E2E_OPERATOR_PASSPHRASE is not configured",
+  );
+});
 
 /** Sign in on the auth page with the registered email + password. */
 async function signInAs(page: import("@playwright/test").Page, email: string, password: string) {

@@ -143,10 +143,15 @@ jobs:
       - name: Browser smoke tests
         run: bunx playwright test
         env:
-          # Optional: a deployed Convex backend URL (repo secret). When set,
-          # the authenticated journeys (guest sign-in, signed-out redirect)
-          # also run. Without it, the render/navigation smoke tests still run.
+          # Optional: a deployed Convex backend URL (repo secret). When set, the
+          # real journeys run; when it is empty they skip themselves and the
+          # static render/navigation smoke (e2e/auth-smoke.spec.ts) still runs.
+          # Operator journeys additionally need the passphrase secret.
           E2E_CONVEX_URL: ${{ secrets.E2E_CONVEX_URL }}
+          E2E_OPERATOR_EMAIL: ${{ secrets.E2E_OPERATOR_EMAIL }}
+          E2E_OPERATOR_PASSPHRASE: ${{ secrets.E2E_OPERATOR_PASSPHRASE }}
+          E2E_USER_EMAIL: ${{ secrets.E2E_USER_EMAIL }}
+          E2E_USER_PASSWORD: ${{ secrets.E2E_USER_PASSWORD }}
 
       - name: Upload Playwright report
         if: failure()

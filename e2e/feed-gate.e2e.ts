@@ -18,6 +18,7 @@ import { expect, test } from "@playwright/test";
 import { ConvexClient } from "convex/browser";
 import { api } from "../src/convex/_generated/api";
 import {
+  E2E_BACKEND_ENABLED,
   E2E_CONVEX_URL,
   E2E_OPERATOR_EMAIL,
   E2E_OPERATOR_PASSPHRASE,
@@ -32,6 +33,11 @@ const GATE_SIM_MSG =
   "The simulated feed only works on the local demo account — switch to the demo account or toggle the live feed.";
 const GATE_LIVE_MSG =
   "The live feed needs this broker account's real-time balance synchronously connected — sync it from the terminal (S) before trading it.";
+
+// A live deployment is required; CI without E2E_CONVEX_URL skips the journey.
+test.beforeEach(() => {
+  test.skip(!E2E_BACKEND_ENABLED, "E2E_CONVEX_URL is not configured");
+});
 
 test("feed gate: simulated only on demo, live only when synchronously connected", async ({
   page,
