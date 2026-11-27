@@ -9,7 +9,8 @@ repository URL with yours after pushing):
 
 - **Vercel** — `vercel.json` already sets the Vite build + SPA rewrite.
 - **Netlify** — `netlify.toml` already sets the build + SPA redirect.
-- **Cloudflare Pages** — `public/_redirects` provides the SPA fallback.
+- **Cloudflare Pages** — the deploy workflow writes `_redirects` into `dist`
+  before uploading, providing the SPA fallback.
 - **Render** — build `bun run build`, publish `dist`, add a catch-all rewrite
   to `/index.html` in the dashboard.
 
@@ -166,8 +167,10 @@ any static host — no Vercel lock-in:
   publish `dist`, and add a catch-all rewrite to `/index.html` (SPA fallback)
   in the Render dashboard → Redirects/Rewrites.
 
-- **Cloudflare Pages** — build `bun run build`, output `dist`, add the SPA
-  `_redirects` file (`/* /index.html 200`) if it is not already generated.
+- **Cloudflare Pages** — build `bun run build`, output `dist`. The deploy
+  workflow writes the SPA `_redirects` file (`/* /index.html 200`) into `dist`
+  before uploading; it is not part of the default build output because
+  Cloudflare's Workers static-asset upload rejects it.
 
 In every case add `VITE_CONVEX_URL` as an env var on the host. The backend
 (Convex functions, activation endpoint, mail, Telegram, desktop-download

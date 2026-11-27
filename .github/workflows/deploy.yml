@@ -87,12 +87,17 @@ jobs:
           --site "$NETLIFY_SITE_ID" --auth "$NETLIFY_AUTH_TOKEN"
           --message "GitHub Actions $GITHUB_SHA"
 
+      # Pages needs `_redirects` for SPA deep links, but Cloudflare's Workers
+      # static-asset upload (used by Freebuff Sites) rejects that file. So it is
+      # generated here, only for the Pages deploy, and never into the default
+      # build output. Vercel/Netlify/Render declare fallback in their own config.
       - name: Deploy to Cloudflare Pages
         if: env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' && env.CLOUDFLARE_PAGES_PROJECT != ''
-        run: >-
-          bunx wrangler@latest pages deploy dist
-          --project-name "$CLOUDFLARE_PAGES_PROJECT"
-          --branch "$GITHUB_REF_NAME"
+        run: |
+          printf '/* /index.html 200\n' > dist/_redirects
+          bunx wrangler@latest pages deploy dist \
+            --project-name "$CLOUDFLARE_PAGES_PROJECT" \
+            --branch "$GITHUB_REF_NAME"
 
       # Render builds from the repo itself; the hook starts that build.
       - name: Trigger the Render deploy
