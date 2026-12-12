@@ -382,13 +382,16 @@ describe("Terminal browser-check", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders demo and live balances in real time", () => {
+  it("renders only the balance card of the active feed mode", () => {
+    // The default feed is SIMULATED → the demo card only; the live card is
+    // not mounted at all (no fake live balance beside a simulated feed).
     render(<Dashboard />);
     expect(screen.getAllByText(/^Demo$/i).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/^Live$/i).length).toBeGreaterThan(0);
-    // The inactive card labels its balance honestly as a ledger (binary
-    // brokers expose no balance API) instead of claiming a broker sync.
-    expect(screen.getByText(/ledger balance/)).toBeInTheDocument();
+    // The strip speaks for the active feed only.
+    expect(screen.getByText(/simulated· sync active balance/i)).toBeInTheDocument();
+    // SIMULATED feed → the demo card is the active one and defaults to 50000.
+    expect(screen.getByText(/trading this demo account/)).toBeInTheDocument();
+    expect(screen.getAllByText("$50,000.00").length).toBeGreaterThan(0);
   });
 
   it("the S shortcut opens the pre-filled balance sync editor on the full dashboard", () => {

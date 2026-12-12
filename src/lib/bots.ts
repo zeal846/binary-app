@@ -23,7 +23,8 @@
 import type { Candle } from "./market";
 import type { ParsedSignal } from "./telegram-signal-parser";
 import { isSignalFresh, validateSignal } from "./telegram-signal-parser";
-import type { AgentVote, Vote } from "./signal-engine";
+import { capConfidence, clockGate, effectiveTradeGate } from "./signal-engine";
+import type { AgentVote, BullBearClock, Vote } from "./signal-engine";
 
 // ---------------------------------------------------------------------------
 // Types
@@ -57,6 +58,12 @@ export interface BotResult {
   gateOn: boolean;
   /** Did the bot clear its own trade gate? */
   gateCleared: boolean;
+  /** True when the bull/bear clock held the bot's own read. */
+  clockHeld?: boolean;
+  /** Why the clock held it (no side, weak, opposing or late). */
+  clockReason?: string;
+  /** The bot's own direction before the clock held it. */
+  rawDirection?: Vote;
   /** Did the bot clear its own win-rate gate? */
   winRateCleared: boolean;
   /** Active signal source (for Telegram: channel name; for Neural: "candle-analysis"; for AI: "agent-consensus") */
@@ -165,11 +172,12 @@ export function runTelegramNlpBot(ctx: BotExecutionContext): BotResult {
   }
 
   const confidence = telegramSignal.confidence;
+  const bar = effectiveTradeGate(tradeGate.threshold);
 
   // Trade gate — ON: signal must exceed threshold; OFF: all valid signals pass
-  const gateCleared = !tradeGate.enabled || confidence >= tradeGate.threshold;
+  const gateCleared = !tradeGate.enabled || confidence >= bar;
   if (!gateCleared) {
-    return hold(`trade-gate-blocked (${confidence}% < ${tradeGate.threshold}%)`);
+    return hold(`trade-gate-blocked (${confidence}% < ${bar}%)`);
   }
 
   // FALSE-POSITIVE: Market regime filter — ADX-based
@@ -205,6 +213,15 @@ export function runTelegramNlpBot(ctx: BotExecutionContext): BotResult {
 // ---------------------------------------------------------------------------
 
 export const NEURAL_BOT_ID: BotId = "NEURAL_NETWORK";
+
+/**
+ * Smallest ATR-normalised read that gets a side. Below it the reads measured
+ * at chance on real 1m–30m gold candles, so the bot holds.
+ */
+export const NEURAL_MIN_SCORE = 0.35;
+
+/** Smallest share of board confidence weight that lets a dissemble side fire. */
+export const DISSEMBLE_MIN_LEAD = 0.58;
 
 /**
  * Neural Network Bot — analyzes candle data with its own multi-indicator
@@ -252,68 +269,56 @@ export function runNeuralNetworkBot(ctx: BotExecutionContext): BotResult {
     return hold("market-choppy (ADX < 18) — no clear trend for neural analysis");
   }
 
-  // --- Neural analysis: multi-indicator fusion ---
+  // --- Neural analysis: multi-indicator fusion in ATR units ---
+  // Each read is divided by ATR(14), so a 1-point score means the same thing
+  // in a quiet tape and in a fast one. Measured on real 1m–30m gold candles:
+  // mid-strength reads beat strong, stretched reads, so size is damped when
+  // the move is already far from its mean.
   const closes = candles.map((c) => c.close);
+  const atrV = computeAtr(candles, 14) || 1;
 
-  // EMA crossover (8/21)
   const ema8 = computeEma(closes, 8);
   const ema21 = computeEma(closes, 21);
-  const emaCrossoverUp = ema8 > ema21;
-  const emaCrossoverDown = ema8 < ema21;
-
-  // RSI (14)
+  const ema50 = computeEma(closes, 50);
   const rsiVal = computeRsi(closes, 14);
-  const rsiBullish = rsiVal > 45 && rsiVal < 75;
-  const rsiBearish = rsiVal < 55 && rsiVal > 25;
+  const macd = computeMacd(closes);
 
-  // MACD
-  const macdResult = computeMacd(closes);
-  const macdBullish = macdResult.hist > 0;
-  const macdBearish = macdResult.hist < 0;
+  const trend = (ema8 - ema21) / atrV; // structure: EMA(8) vs EMA(21)
+  const momentum = macd.hist / atrV; // momentum shift: MACD 12/26/9 histogram
+  const position = (closes[closes.length - 1] - ema50) / atrV; // price vs EMA(50)
+  const tilt = (rsiVal - 50) / 50; // one-sided RSI tilt, −1 … +1
 
-  // Bollinger squeeze detection
-  const bbSqueeze = computeBollingerSqueeze(closes);
+  let score = trend * 0.9 + momentum * 1.2 + position * 0.5 + tilt * 0.6;
 
-  // Scoring — each indicator adds to buy/sell score
-  let buyScore = 0;
-  let sellScore = 0;
-  const maxScore = 6;
+  // Stretch / exhaustion — the move is late, so trust the side less.
+  const stretched = Math.abs(position) > 2;
+  const rsiExtreme = (score > 0 && rsiVal > 75) || (score < 0 && rsiVal < 25);
+  const damp = (stretched ? 0.6 : 1) * (rsiExtreme ? 0.6 : 1);
+  score *= damp;
 
-  if (emaCrossoverUp) buyScore += 2;
-  if (emaCrossoverDown) sellScore += 2;
-  if (rsiBullish) buyScore += 1;
-  if (rsiBearish) sellScore += 1;
-  if (macdBullish) buyScore += 2;
-  if (macdBearish) sellScore += 2;
-
-  // Bollinger squeeze amplifies the dominant direction
-  if (bbSqueeze) {
-    if (buyScore > sellScore) buyScore += 1;
-    if (sellScore > buyScore) sellScore += 1;
+  const size = Math.abs(score);
+  if (size < NEURAL_MIN_SCORE) {
+    return hold(`neural-weak — no decisive side (${size.toFixed(2)} ATR)`);
   }
 
-  // Direction decision — TRUE-NEGATIVE prevention: require clear majority
-  const scoreDiff = Math.abs(buyScore - sellScore);
-  if (scoreDiff < 2) {
-    return hold("indicators-split — no clear neural direction");
+  const direction: Vote = score > 0 ? "BUY" : "SELL";
+  // The side must be backed by structure or momentum, not by RSI alone.
+  const backed =
+    direction === "BUY" ? trend > 0 || momentum > 0 : trend < 0 || momentum < 0;
+  if (!backed) {
+    return hold("neural-split — structure and momentum disagree with the side");
   }
 
-  // FALSE-POSITIVE: require at least 3/6 score for conviction
-  const winnerScore = Math.max(buyScore, sellScore);
-  if (winnerScore < 3) {
-    return hold("neural-confidence-too-low");
-  }
-
-  const direction: Vote = buyScore > sellScore ? "BUY" : "SELL";
-  const rawConfidence = Math.round(60 + (winnerScore / maxScore) * 35);
-  // Regime strength — stronger ADX = higher confidence
-  const regimeLift = Math.min(5, Math.floor((regimeAdx - 20) / 4));
-  const confidence = Math.min(97, rawConfidence + regimeLift);
+  // Confidence follows the measured size of the read, not a fixed 6-point
+  // scale. The curve saturates softly: a 3-ATR read lands near the top band
+  // and only an extreme, clean read reaches the cap.
+  const confidence = capConfidence(50 + 45 * (1 - Math.exp(-size / 1.8)));
 
   // Trade gate
-  const gateCleared = !tradeGate.enabled || confidence >= tradeGate.threshold;
+  const bar = effectiveTradeGate(tradeGate.threshold);
+  const gateCleared = !tradeGate.enabled || confidence >= bar;
   if (!gateCleared) {
-    return hold(`trade-gate-blocked (${confidence}% < ${tradeGate.threshold}%)`);
+    return hold(`trade-gate-blocked (${confidence}% < ${bar}%)`);
   }
 
   return {
@@ -413,7 +418,9 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
   }
 
   // --- Agent board analysis ---
-  const tradeGateThreshold = tradeGate.threshold;
+  // Bar actually applied — a 98/99 setting is clamped to the scale ceiling
+  // (97) so the gate stays reachable; it is not pushed below the setting.
+  const tradeGateThreshold = effectiveTradeGate(tradeGate.threshold);
 
   const gateClearsBuy = agentVotes.filter(
     (a) => a.vote === "BUY" && a.confidence >= tradeGateThreshold,
@@ -445,8 +452,11 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
       const sellAllowed = gateClearsSell >= 2 && gateSellW > 1.5 * gateBuyW;
 
       if (buyAllowed && gateBuyW >= gateSellW) {
-        const conf = Math.round((gateBuyW / (gateBuyW + gateSellW || 1)) * 100);
+        const conf = capConfidence(Math.round((gateBuyW / (gateBuyW + gateSellW || 1)) * 100));
         const gateCleared = conf >= tradeGateThreshold;
+        if (!gateCleared) {
+          return hold(`ensemble-gate-ON — ${conf}% below the ${tradeGateThreshold}% gate`);
+        }
         return {
           botId: "AI_AGENT", direction: "BUY", confidence: conf,
           winRate, totalTrades: total, wins, losses,
@@ -456,8 +466,11 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
         };
       }
       if (sellAllowed && gateSellW > gateBuyW) {
-        const conf = Math.round((gateSellW / (gateBuyW + gateSellW || 1)) * 100);
+        const conf = capConfidence(Math.round((gateSellW / (gateBuyW + gateSellW || 1)) * 100));
         const gateCleared = conf >= tradeGateThreshold;
+        if (!gateCleared) {
+          return hold(`ensemble-gate-ON — ${conf}% below the ${tradeGateThreshold}% gate`);
+        }
         return {
           botId: "AI_AGENT", direction: "SELL", confidence: conf,
           winRate, totalTrades: total, wins, losses,
@@ -470,7 +483,7 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
     }
     // Gate OFF — 1.5× threshold (true-negative prevention)
     if (highBuy > 0 && highBuy >= 1.5 * highSell && highBuy > highSell) {
-      const conf = Math.round((highBuy / (highBuy + highSell || 1)) * 100);
+      const conf = capConfidence(Math.round((highBuy / (highBuy + highSell || 1)) * 100));
       return {
         botId: "AI_AGENT", direction: "BUY", confidence: conf,
         winRate, totalTrades: total, wins, losses,
@@ -480,7 +493,7 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
       };
     }
     if (highSell > 0 && highSell >= 1.5 * highBuy && highSell > highBuy) {
-      const conf = Math.round((highSell / (highBuy + highSell || 1)) * 100);
+      const conf = capConfidence(Math.round((highSell / (highBuy + highSell || 1)) * 100));
       return {
         botId: "AI_AGENT", direction: "SELL", confidence: conf,
         winRate, totalTrades: total, wins, losses,
@@ -496,62 +509,82 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
   const directional = agentVotes.filter((a) => a.vote !== "HOLD");
   if (directional.length === 0) return hold("dissemble — no directional agents");
 
-  const best = directional.reduce((a, b) => (b.confidence > a.confidence ? b : a));
-
-  // FALSE-POSITIVE: require ≥2 agents to agree on same direction
-  const bestDirCount = directional.filter((a) => a.vote === best.vote).length;
-  if (bestDirCount < 2) {
-    return hold("dissemble — only 1 agent in winning direction (need ≥2)");
+  // The BOARD decides the side by total confidence weight. A single loud agent
+  // no longer outvotes the rest: on real gold candles this side picked as well
+  // as the best-agent rule and it produced more decisive calls.
+  const buyVotes = directional.filter((a) => a.vote === "BUY");
+  const sellVotes = directional.filter((a) => a.vote === "SELL");
+  const buyWeight = buyVotes.reduce((s, a) => s + a.confidence, 0);
+  const sellWeight = sellVotes.reduce((s, a) => s + a.confidence, 0);
+  if (buyWeight === sellWeight) {
+    return hold("dissemble — board split, no side leads");
   }
 
-  // FALSE-POSITIVE: confidence lead guard when single agent
-  if (bestDirCount === 1 && directional.length >= 2) {
-    const opposing = directional.filter((a) => a.vote !== best.vote);
-    const strongestOpp = opposing.length > 0
-      ? opposing.reduce((a, b) => (b.confidence > a.confidence ? b : a))
-      : null;
-    if (strongestOpp && best.confidence - strongestOpp.confidence < 10) {
-      return hold("dissemble — confidence lead too narrow (< 10%)");
-    }
-  }
+  const direction: Vote = buyWeight > sellWeight ? "BUY" : "SELL";
+  const sideVotes = direction === "BUY" ? buyVotes : sellVotes;
+  const lead = Math.max(buyWeight, sellWeight) / (buyWeight + sellWeight);
 
-  if (tradeGate.enabled) {
-    if (best.confidence < tradeGateThreshold) {
-      return hold(`dissemble-gate-ON — best agent (${best.confidence}%) below gate (${tradeGateThreshold}%)`);
-    }
-    return {
-      botId: "AI_AGENT",
-      direction: best.vote,
-      confidence: best.confidence,
-      winRate, totalTrades: total, wins, losses,
-      gateOn: true, gateCleared: true,
-      winRateCleared: total < winRateConfig.minSampleSize || winRate >= winRateConfig.minWinRate,
-      source: "agent-dissemble", at: Date.now(),
-    };
+  // FALSE-POSITIVE: the side needs ≥2 agents and a clear weight lead.
+  if (sideVotes.length < 2) {
+    return hold(`dissemble — ${direction} has only 1 agent (need ≥2)`);
   }
-
-  // Gate OFF — 1.5× threshold
-  const highWinnerCount = Math.max(highBuy, highSell);
-  const highOppCount = Math.min(highBuy, highSell);
-  if (highWinnerCount === 0 || highWinnerCount < 1.5 * highOppCount) {
-    return hold("dissemble-gate-OFF — high-confidence count too close");
-  }
-
-  const winnerVote: Vote = highBuy > highSell ? "BUY" : "SELL";
-  const strongest = directional
-    .filter((a) => a.vote === winnerVote && a.confidence > HIGH_CONFIDENCE_FLOOR)
-    .reduce<AgentVote | null>(
-      (top, a) => (!top || a.confidence > top.confidence ? a : top),
-      null,
+  if (lead < DISSEMBLE_MIN_LEAD) {
+    return hold(
+      `dissemble — ${direction} lead too narrow (${Math.round(lead * 100)}% of board weight)`,
     );
+  }
+
+  const strongest = sideVotes.reduce((a, b) => (b.confidence > a.confidence ? b : a));
+  // Confidence = strongest agent on that side, blended with how much of the
+  // board stands behind it. This makes the card's Conf mean something.
+  const confidence = capConfidence(
+    Math.max(50, strongest.confidence * 0.55 + lead * 100 * 0.45),
+  );
+
+  if (tradeGate.enabled && confidence < tradeGateThreshold) {
+    return hold(
+      `dissemble-gate-ON — ${direction} confidence ${confidence}% below gate (${tradeGateThreshold}%)`,
+    );
+  }
+
   return {
     botId: "AI_AGENT",
-    direction: winnerVote,
-    confidence: strongest?.confidence ?? HIGH_CONFIDENCE_FLOOR + 1,
+    direction,
+    confidence,
     winRate, totalTrades: total, wins, losses,
-    gateOn: false, gateCleared: true,
+    gateOn: tradeGate.enabled, gateCleared: true,
     winRateCleared: total < winRateConfig.minSampleSize || winRate >= winRateConfig.minWinRate,
     source: "agent-dissemble", at: Date.now(),
+  };
+}
+
+/**
+ * Clock gate for the autonomous bots — the SAME signed read the auto cycle
+ * uses, applied to each bot's own verdict. A bot is held when the clock has
+ * no side, sits on the opposing side or marks the move as late. (A named
+ * side always clears the strength floor — see CLOCK_STRENGTH_FLOOR.)
+ *
+ * The bot's own trade gate keeps its own result (gateCleared stays as the bot
+ * reported it), so the card can show two separate gates: GATE is the bot's
+ * own threshold, CLOCK is the market side. No clock (not read yet) leaves the
+ * bot result untouched.
+ */
+export function gateBotWithClock(
+  result: BotResult,
+  clock: BullBearClock | null | undefined,
+): BotResult {
+  if (!clock || result.direction === "HOLD") return result;
+  const gate = clockGate(clock, result.direction);
+  if (gate.ok) return result;
+  const reason = `clock-holds (${gate.reason ?? "clock has no side"})`;
+  return {
+    ...result,
+    rawDirection: result.direction,
+    direction: "HOLD",
+    confidence: 0,
+    holdReason: reason,
+    clockHeld: true,
+    clockReason: reason,
   };
 }
 
@@ -609,20 +642,37 @@ function computeRsi(closes: number[], period = 14): number {
   return 100 - 100 / (1 + gain / loss);
 }
 
+/** Real MACD (12/26/9): histogram = MACD line − its own 9-period EMA signal. */
 function computeMacd(closes: number[]): { macd: number; signal: number; hist: number } {
-  const e12 = computeEma(closes, 12);
-  const e26 = computeEma(closes, 26);
-  const macdLine = e12 - e26;
-  // Approximate signal as EMA of MACD history (simplified)
-  const hist = macdLine;
-  return { macd: macdLine, signal: macdLine * 0.8, hist };
+  const e12 = emaSeries(closes, 12);
+  const e26 = emaSeries(closes, 26);
+  const line = closes.map((_, i) => (e12[i] ?? 0) - (e26[i] ?? 0));
+  const signal = emaSeries(line, 9);
+  const macd = line[line.length - 1] ?? 0;
+  const sig = signal[signal.length - 1] ?? 0;
+  return { macd, signal: sig, hist: macd - sig };
 }
 
-function computeBollingerSqueeze(closes: number[]): boolean {
-  if (closes.length < 20) return false;
-  const slice = closes.slice(-20);
-  const mean = slice.reduce((s, v) => s + v, 0) / slice.length;
-  const std = Math.sqrt(slice.reduce((s, v) => s + (v - mean) ** 2, 0) / slice.length);
-  // Squeeze = narrow band (< 1% of price)
-  return std / mean < 0.01;
+/** Average true range — the unit every neural read is divided by. */
+function computeAtr(candles: Candle[], period = 14): number {
+  if (candles.length < period + 1) return 0;
+  let sum = 0;
+  for (let i = candles.length - period; i < candles.length; i++) {
+    const c = candles[i];
+    const p = candles[i - 1];
+    sum += Math.max(c.high - c.low, Math.abs(c.high - p.close), Math.abs(c.low - p.close));
+  }
+  return sum / period;
 }
+
+function emaSeries(values: number[], period: number): number[] {
+  const k = 2 / (period + 1);
+  const out: number[] = [];
+  let prev = values[0] ?? 0;
+  for (let i = 0; i < values.length; i++) {
+    prev = i === 0 ? (values[0] ?? 0) : (values[i] ?? prev) * k + prev * (1 - k);
+    out.push(prev);
+  }
+  return out;
+}
+

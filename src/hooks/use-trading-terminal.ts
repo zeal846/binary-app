@@ -40,15 +40,24 @@ import {
   adaptiveMaxDissent,
   adaptiveMinPayout,
   adaptiveRiskAmount,
+  bullBearClock,
+  clockGate,
+  clockLate,
   computeSignal,
   directionQualityGate,
+  effectiveTradeGate,
   nlpShapeSignal,
   neuralArbitrate,
   quintetVerdict,
   runEnsemble,
   volatilityRatioOf,
 } from "@/lib/signal-engine";
-import type { AgentVote, Signal, Vote } from "@/lib/signal-engine";
+import type {
+  AgentVote,
+  BullBearClock,
+  Signal,
+  Vote,
+} from "@/lib/signal-engine";
 import {
   applyAgentWeights,
   bandLockCheck,
@@ -63,6 +72,7 @@ import {
   runTelegramNlpBot,
   runNeuralNetworkBot,
   runAiAgentBot,
+  gateBotWithClock,
   TELEGRAM_CHANNELS,
 } from "@/lib/bots";
 import type { BotId, BotResult, BotTradeGate, BotWinRateConfig, AiAgentScanMode } from "@/lib/bots";
@@ -174,6 +184,9 @@ export function useTradingTerminal() {
     DEFAULT_SETTINGS.timeframe as TimeframeId,
   );
   const [signal, setSignal] = useState<Signal | null>(null);
+  // Bull/bear clock — the signed pressure + phase read of the active pair
+  // and timeframe. Mirrored into state for the terminal clock card.
+  const [bullClock, setBullClock] = useState<BullBearClock | null>(null);
 
   // --- Per-bot autonomous state ---
   // Each bot operates independently with its own trade gate, win-rate
@@ -1141,6 +1154,12 @@ export function useTradingTerminal() {
       thresholdRef.current,
       m.history,
     );
+    // Bull/bear clock — the signed side of the active feed. It is stored for
+    // the terminal card on EVERY cycle (including standby) and gates the
+    // allowed verdict below, so auto entries and the manual signal bias both
+    // read the same pressure, strength and phase time.
+    const clock = bullBearClock(m.history);
+    setBullClock(clock);
     const heuristic = computeSignal(raw);
     const base = live ? computeSignal(live) : heuristic;
     let sig: Signal;
@@ -1160,11 +1179,26 @@ export function useTradingTerminal() {
         tradeGateOn: confidenceGuideEnabledRef.current,
         tradeGate: thresholdRef.current,
       });
+      // Operator trade gate — a verdict only leaves standby when its own
+      // MEASURED strength clears the configured bar. The bar is clamped to
+      // the scale ceiling (effectiveTradeGate), so settings of 98/99 are
+      // reachable bars and not numbers no read could ever meet. This keeps
+      // one rule at every setting 50…99: shown direction ⇒ gate passed.
+      const bar = effectiveTradeGate(thresholdRef.current);
+      const belowBar = confidenceGuideEnabledRef.current && shaped.strength < bar;
       // Direction quality gate — chop filter + selected-timeframe trend
       // alignment + higher-timeframe structure, all read from the REAL
       // candles of the active pair feed.
       const quality = directionQualityGate(m.history, shaped.direction);
-      let holdReason: string | null = quality.ok ? null : quality.reason;
+      // Bull/bear clock gate — the entry must sit on the clock's own side and
+      // must not be a late move. (A named side always clears the strength
+      // floor: the clock's strength starts at that floor at the band edge.)
+      const clockCheck = clockGate(clock, shaped.direction);
+      let holdReason: string | null = belowBar
+        ? `Trade gate — ${shaped.direction} strength ${shaped.strength}% below the ${bar}% bar`
+        : quality.ok
+          ? (clockCheck.ok ? null : clockCheck.reason)
+          : quality.reason;
       if (holdReason) {
         dirStableRef.current = null;
       } else {
@@ -1227,10 +1261,14 @@ export function useTradingTerminal() {
     };
     const aiResult = runAiAgentBot(aiCtx);
 
+    // Bull/bear clock gate — each bot's own verdict is held by the SAME
+    // `clock` read above when it has no side, sits on the opposing side or is
+    // late. The clock is reused, never recomputed, so the terminal card, the
+    // auto signal and the bot cards all show one read.
     const newBotResults: Record<BotId, BotResult | null> = {
-      TELEGRAM_NLP: tgResult,
-      NEURAL_NETWORK: nnResult,
-      AI_AGENT: aiResult,
+      TELEGRAM_NLP: gateBotWithClock(tgResult, clock),
+      NEURAL_NETWORK: gateBotWithClock(nnResult, clock),
+      AI_AGENT: gateBotWithClock(aiResult, clock),
     };
     botResultsRef.current = newBotResults;
     setBotResults(newBotResults);
@@ -1978,6 +2016,16 @@ export function useTradingTerminal() {
         );
         return;
       }
+      // Bull/bear clock late guard — a manual click is held only when the
+      // clock marks the market as LATE (reversal risk above the cap). A
+      // neutral or weak clock never blocks the trader.
+      const clockNow = bullBearClock(marketRef.current?.history ?? []);
+      if (clockLate(clockNow)) {
+        toast.error(
+          `Bull/bear clock late — ${direction} held: ${clockNow.phase} pressure ${clockNow.pressure >= 0 ? "+" : ""}${clockNow.pressure}, reversal risk ${clockNow.reversalRisk}% above the cap.`,
+        );
+        return;
+      }
       // Quintet confluence guard — a manual entry is held only when the
       // 5-indicator panel (MA · MACD · Vortex · Stochastic · CCI) reads the
       // OPPOSITE direction conclusively (≥3 of 5 with dominant weight).
@@ -2168,6 +2216,7 @@ export function useTradingTerminal() {
     payoutPct,
     candles,
     signal,
+    bullClock,
     now,
     cycleAt,
     lastResult,

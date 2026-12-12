@@ -72,6 +72,41 @@ export const AGENT_PROFILES: AgentProfile[] = [
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
 const last = <T,>(arr: T[]): T => arr[arr.length - 1];
 
+/**
+ * Highest confidence the scale can speak. Every vote and every calibrated
+ * verdict stops here, so an operator gate ABOVE it could never clear — that
+ * is why `effectiveTradeGate` clamps the bar to this ceiling.
+ */
+export const CONFIDENCE_CAP = 97;
+
+/** Scale point above which confidence starts to compress (the soft knee). */
+export const CONFIDENCE_KNEE = 78;
+
+/**
+ * Soft cap — keeps the 0-100 scale spread instead of piling mass on the
+ * ceiling. Below the knee the number is untouched; above it the gap to the
+ * cap shrinks with a power curve, so raw 85 reads in the high 80s and only a
+ * genuinely near-perfect read lands on 97.
+ */
+export function capConfidence(raw: number): number {
+  const v = clamp(Math.round(raw), 0, 100);
+  if (v <= CONFIDENCE_KNEE) return v;
+  const t = (v - CONFIDENCE_KNEE) / (100 - CONFIDENCE_KNEE);
+  const capped =
+    CONFIDENCE_KNEE + (CONFIDENCE_CAP - CONFIDENCE_KNEE) * (1 - Math.pow(1 - t, 1.7));
+  return Math.round(clamp(capped, 0, CONFIDENCE_CAP));
+}
+
+/**
+ * The bar actually applied to a verdict. An operator threshold above the
+ * scale ceiling (98, 99) is clamped to the ceiling — otherwise the gate is
+ * arithmetically unreachable and the machine holds forever by mis-setting,
+ * not by market read.
+ */
+export function effectiveTradeGate(threshold: number): number {
+  return clamp(Math.round(threshold), 0, CONFIDENCE_CAP);
+}
+
 // ---------------------------------------------------------------------------
 // Indicators
 // ---------------------------------------------------------------------------
@@ -1097,9 +1132,9 @@ export function nlpCalibrate(evidence: {
   if (tradeGateOn) lift += 0.5; // gate enforced
   s += Math.round(clamp(lift, 0, 8));
   // Shape into the bands — credibility must never read as a bare number:
-  //  low (70-89) stays, medium (90-94) and highest (95-99) are the targets.
-  if (s >= 100) s = 99;
-  return s;
+  //  low (70-89) stays, medium (90-94) and highest (95-97) are the targets.
+  // The soft cap keeps the band honest: the top is a ceiling, not a default.
+  return capConfidence(Math.min(s, 100));
 }
 
 /**
@@ -1107,6 +1142,13 @@ export function nlpCalibrate(evidence: {
  * (The consensus display itself is floored at NLP_FLOOR = 70 by calibration.)
  */
 export const NN_STRENGTH_FLOOR = 75;
+
+/**
+ * Board-weight lead the neural meta-read needs before it may OVERRIDE the
+ * arbiter's direction. Measured on real candles: a board split inside this
+ * band picks at chance, so a 1-point weight lead must not flip a verdict.
+ */
+export const NN_OVERRIDE_MIN_LEAD = 0.58;
 
 /**
  * Neural Network Intelligence as the SECOND option for execution — a safety
@@ -1128,35 +1170,49 @@ export function nlpShapeSignal(
   const buyW = agents.filter((a) => a.vote === "BUY").reduce((s, a) => s + a.confidence, 0);
   const sellW = agents.filter((a) => a.vote === "SELL").reduce((s, a) => s + a.confidence, 0);
   const nnDirection: Exclude<Vote, "HOLD"> = buyW >= sellW ? "BUY" : "SELL";
-  const finalDir = nnDirection === direction ? direction : nnDirection; // override
   const winningW = Math.max(buyW, sellW);
   const opposingW = Math.min(buyW, sellW);
+  const nnLead = winningW / (winningW + opposingW || 1);
+  // Override only when the NN's own read is decisive. A near-split board
+  // confirms the arbiter's side instead of flipping it on a 1-point lead.
+  const finalDir =
+    nnDirection === direction || nnLead < NN_OVERRIDE_MIN_LEAD ? direction : nnDirection;
   const dissent = Math.round((opposingW / (winningW + opposingW || 1)) * 100);
   // Strength — for the NN's own direction, so an override speaks with the NN's
   // own conviction, and the verdict never displays below the NN floor (75).
+  const bar = effectiveTradeGate(opts.tradeGate);
   const raw =
     finalDir === direction
       ? rawStrength
       : Math.round((winningW / (winningW + opposingW || 1)) * 100);
-  const strength = Math.max(
-    NN_STRENGTH_FLOOR,
-    // Gate-ON coherence: an NN-cleared verdict never speaks below its own
-    // trade gate — otherwise the standby gate would hold a verdict the
-    // network already allowed. NLP delivers medium (90) to highest (95-99).
-    opts.tradeGateOn ? Math.min(99, opts.tradeGate) : 0,
-    nlpCalibrate({
-      rawStrength: raw,
-      gateClears: agents.filter((a) => a.vote === finalDir && a.confidence >= opts.tradeGate).length,
-      highCount: agents.filter((a) => a.vote === finalDir && a.confidence > HIGH_CONFIDENCE_FLOOR).length,
-      opposingHighCount: agents.filter((a) => a.vote !== "HOLD" && a.vote !== finalDir && a.confidence > HIGH_CONFIDENCE_FLOOR).length,
-      dissent,
-      tradeGateOn: opts.tradeGateOn,
-    }),
+  // Strength is the MEASURED read, never a copy of the operator's bar. The
+  // bar is applied by the caller as an admission test (a verdict below it
+  // stays on standby), so the displayed number keeps its meaning at every
+  // gate setting from 50 to 99 instead of being pushed up to the setting.
+  // The arbiter's own strength is a floor: the display may report more than
+  // the measured read, never less. Without this floor a 97% arbiter verdict
+  // was shaped down to 96% and then held by a 99 setting (bar 97) — a
+  // self-inflicted hold on a read that already passed.
+  const shaped = capConfidence(
+    Math.max(
+      NN_STRENGTH_FLOOR,
+      nlpCalibrate({
+        rawStrength: raw,
+        gateClears: agents.filter((a) => a.vote === finalDir && a.confidence >= bar).length,
+        highCount: agents.filter((a) => a.vote === finalDir && a.confidence > HIGH_CONFIDENCE_FLOOR).length,
+        opposingHighCount: agents.filter((a) => a.vote !== "HOLD" && a.vote !== finalDir && a.confidence > HIGH_CONFIDENCE_FLOOR).length,
+        dissent,
+        tradeGateOn: opts.tradeGateOn,
+      }),
+    ),
   );
+  // The display may LIFT a weak read, never lower a strong one: the arbiter's
+  // measured strength is a hard floor (clamped to the scale ceiling).
+  const strength = Math.max(shaped, Math.min(raw, CONFIDENCE_CAP));
   return {
     direction: finalDir,
     strength,
-    gateClears: agents.filter((a) => a.vote === finalDir && a.confidence >= opts.tradeGate).length,
+    gateClears: agents.filter((a) => a.vote === finalDir && a.confidence >= bar).length,
     highCount: agents.filter((a) => a.vote === finalDir && a.confidence > HIGH_CONFIDENCE_FLOOR).length,
     opposingHighCount: agents.filter((a) => a.vote !== "HOLD" && a.vote !== finalDir && a.confidence > HIGH_CONFIDENCE_FLOOR).length,
   };
@@ -1168,6 +1224,18 @@ export function nlpShapeSignal(
 
 /** "High confidence" floor for the gate-OFF dominance rules (>60 counts). */
 const HIGH_CONFIDENCE_FLOOR = 60;
+
+/**
+ * Weight the dissemble read gives to the BOARD beside the loudest agent. The
+ * loudest of ~19 correlated agents sits on the confidence ceiling almost every
+ * cycle, so copying its number piled 61.6% of shown verdicts on 97 — one
+ * number for every board. Blending the loudest read halfway to the board's
+ * confidence-weighted share of the same side spread the top on real gold
+ * candles (65.9/66.7/64.3% of shown 15m/30m/5m verdicts sat on 97 before,
+ * 1.2/0/4.5% after) and still speaks at the loudest number for a board with
+ * no opposing weight.
+ */
+export const DISSEMBLE_BOARD_BLEND = 0.5;
 
 /**
  * Neural Network Intelligence — the arbiter of trade executions.
@@ -1223,12 +1291,16 @@ function arbitrateBoard(
     }
   }
 
+  // The bar actually applied — an operator gate above the scale ceiling is
+  // clamped to it, so settings of 98/99 are reachable instead of dead.
+  const bar = effectiveTradeGate(tradeGate);
+
   // Count the gate-clearing + high-confidence votes per direction.
   const gateClearsBuy = agents.filter(
-    (a) => a.vote === "BUY" && a.confidence >= tradeGate,
+    (a) => a.vote === "BUY" && a.confidence >= bar,
   ).length;
   const gateClearsSell = agents.filter(
-    (a) => a.vote === "SELL" && a.confidence >= tradeGate,
+    (a) => a.vote === "SELL" && a.confidence >= bar,
   ).length;
   const highBuy = agents.filter(
     (a) => a.vote === "BUY" && a.confidence > HIGH_CONFIDENCE_FLOOR,
@@ -1239,10 +1311,10 @@ function arbitrateBoard(
 
   // Gate-clearing confidence weight per direction (ensemble + gate ON).
   const gateBuyW = agents
-    .filter((a) => a.vote === "BUY" && a.confidence >= tradeGate)
+    .filter((a) => a.vote === "BUY" && a.confidence >= bar)
     .reduce((s, a) => s + a.confidence, 0);
   const gateSellW = agents
-    .filter((a) => a.vote === "SELL" && a.confidence >= tradeGate)
+    .filter((a) => a.vote === "SELL" && a.confidence >= bar)
     .reduce((s, a) => s + a.confidence, 0);
 
   const hold = (extra?: Partial<ArbitrationResult>): ArbitrationResult => ({
@@ -1262,20 +1334,25 @@ function arbitrateBoard(
       // opposing side's — both checked simultaneously.
       const buyAllowed = gateClearsBuy >= 2 && gateBuyW > 2 * gateSellW;
       const sellAllowed = gateClearsSell >= 2 && gateSellW > 2 * gateBuyW;
-      if (buyAllowed && gateBuyW >= gateSellW) {
+      // The verdict must ALSO clear the bar with its own measured strength.
+      // Without this check a board could print a direction whose number sits
+      // below the operator's gate — a shown BUY/SELL with a failed gate.
+      const buyConf = capConfidence(Math.round(gateBuyW / (gateBuyW + gateSellW || 1) * 100));
+      if (buyAllowed && gateBuyW >= gateSellW && buyConf >= bar) {
         return {
           direction: "BUY",
-          strength: Math.round(gateBuyW / (gateBuyW + gateSellW || 1) * 100),
+          strength: buyConf,
           gateClears: gateClearsBuy,
           highCount: highBuy,
           opposingHighCount: highSell,
           scanMode,
         };
       }
-      if (sellAllowed && gateSellW > gateBuyW) {
+      const sellConf = capConfidence(Math.round(gateSellW / (gateBuyW + gateSellW || 1) * 100));
+      if (sellAllowed && gateSellW > gateBuyW && sellConf >= bar) {
         return {
           direction: "SELL",
-          strength: Math.round(gateSellW / (gateBuyW + gateSellW || 1) * 100),
+          strength: sellConf,
           gateClears: gateClearsSell,
           highCount: highSell,
           opposingHighCount: highBuy,
@@ -1290,7 +1367,7 @@ function arbitrateBoard(
     if (highBuy > 0 && highBuy >= 1.5 * highSell && highBuy > highSell) {
       return {
         direction: "BUY",
-        strength: Math.round((highBuy / (highBuy + highSell || 1)) * 100),
+        strength: capConfidence(Math.round((highBuy / (highBuy + highSell || 1)) * 100)),
         gateClears: gateClearsBuy,
         highCount: highBuy,
         opposingHighCount: highSell,
@@ -1300,7 +1377,7 @@ function arbitrateBoard(
     if (highSell > 0 && highSell >= 1.5 * highBuy && highSell > highBuy) {
       return {
         direction: "SELL",
-        strength: Math.round((highSell / (highBuy + highSell || 1)) * 100),
+        strength: capConfidence(Math.round((highSell / (highBuy + highSell || 1)) * 100)),
         gateClears: gateClearsSell,
         highCount: highSell,
         opposingHighCount: highBuy,
@@ -1318,31 +1395,39 @@ function arbitrateBoard(
   // FALSE-POSITIVE PREVENTION — require at least 2 directional agents
   // to agree on the same direction before a single agent can drive the
   // verdict. This prevents a lone outlier from triggering a trade.
+  // (The old "one agent needs a ≥10% lead" guard below this line could not
+  // run: it required bestDirCount === 1, which the check above already
+  // returned on. It was dead code and is removed.)
   const bestDirCount = directional.filter((a) => a.vote === best.vote).length;
   if (bestDirCount < 2) return hold();
 
-  // FALSE-POSITIVE PREVENTION — when only 1 agent votes the winning
-  // direction and the strongest opposing agent is within 10%, require a
-  // ≥5% confidence lead. But when 2+ agents already agree on the same
-  // direction, the group consensus is sufficient and no lead is needed.
-  if (bestDirCount === 1 && directional.length >= 2) {
-    const opposing = directional.filter((a) => a.vote !== best.vote);
-    const strongestOpp = opposing.length > 0
-      ? opposing.reduce((a, b) => (b.confidence > a.confidence ? b : a))
-      : null;
-    if (strongestOpp && best.confidence - strongestOpp.confidence < 10) {
-      return hold();
-    }
-  }
+  // DISSEMBLE strength — the loudest agreeing read blended with the board's own
+  // confidence-weighted share of that side (DISSEMBLE_BOARD_BLEND). The read
+  // never lifts above the loudest agent and never sits below the board share;
+  // a one-sided board keeps the loudest number, a board that argues gives back
+  // points in proportion to the argument.
+  const dissembleStrength = (read: number, side: Vote): number => {
+    const dirW = directional.reduce((s, a) => s + a.confidence, 0) || 1;
+    const sideW = directional
+      .filter((a) => a.vote === side)
+      .reduce((s, a) => s + a.confidence, 0);
+    const anchor = Math.min(read, (sideW / dirW) * 100);
+    // `read` is already a capped confidence, so this is a clamp, not a second
+    // pass through the soft cap (capConfidence(97) is 96 — it would hold a
+    // 97 verdict one point under the 97 bar).
+    return clamp(Math.round(read - (read - anchor) * DISSEMBLE_BOARD_BLEND), 0, CONFIDENCE_CAP);
+  };
 
   if (tradeGateOn) {
-    // The most decisive agent individually clears the trade gate and its
-    // confidence becomes the NN strength — the dissemble philosophy: one
-    // strong individual read drives the execution.
-    if (best.confidence < tradeGate) return hold();
+    // The most decisive agent drives the direction (the dissemble philosophy:
+    // one strong individual read), but the verdict speaks with its own
+    // board-discounted strength. Admission is tested on that same number, so a
+    // shown direction always clears the operator's bar.
+    const strength = dissembleStrength(best.confidence, best.vote);
+    if (strength < bar) return hold();
     return {
       direction: best.vote,
-      strength: best.confidence,
+      strength,
       gateClears: best.vote === "BUY" ? gateClearsBuy : gateClearsSell,
       highCount: best.vote === "BUY" ? highBuy : highSell,
       opposingHighCount: best.vote === "BUY" ? highSell : highBuy,
@@ -1367,7 +1452,9 @@ function arbitrateBoard(
     );
   return {
     direction: winnerVote,
-    strength: strongest?.confidence ?? HIGH_CONFIDENCE_FLOOR + 1,
+    strength: strongest
+      ? dissembleStrength(strongest.confidence, winnerVote)
+      : HIGH_CONFIDENCE_FLOOR + 1,
     gateClears: winnerVote === "BUY" ? gateClearsBuy : gateClearsSell,
     highCount: highWinnerCount,
     opposingHighCount: highOppCount,
@@ -1398,19 +1485,38 @@ export function neuralArbitrate(
   if (result.direction === "HOLD") return result;
   if (!candles || candles.length < QUINTET_MIN_CANDLES) return result;
   const q = quintetVerdict(candles);
-  if (q.direction === result.direction) return result;
-  return {
-    ...result,
-    direction: "HOLD",
-    strength: 0,
-    gateClears: 0,
-    highCount: 0,
-    opposingHighCount: 0,
-    reason:
-      q.direction === "HOLD"
-        ? `Quintet inconclusive — ${q.reason ?? "fewer than 3 of 5 indicators agree"}`
-        : `Quintet opposes — panel reads ${q.direction} (${q.agreement}/5, strength ${q.strength}) against the board's ${result.direction}`,
-  };
+  if (q.direction !== result.direction) {
+    return {
+      ...result,
+      direction: "HOLD",
+      strength: 0,
+      gateClears: 0,
+      highCount: 0,
+      opposingHighCount: 0,
+      reason:
+        q.direction === "HOLD"
+          ? `Quintet inconclusive — ${q.reason ?? "fewer than 3 of 5 indicators agree"}`
+          : `Quintet opposes — panel reads ${q.direction} (${q.agreement}/5, strength ${q.strength}) against the board's ${result.direction}`,
+    };
+  }
+  // DIRECTION QUALITY GATE — the arbiter's own last check, applied INSIDE the
+  // arbiter so no verdict can leave standby and then fail the gate downstream.
+  // Whoever reads this result (auto cycle, manual signal, bot cards) sees a
+  // direction that already passed chop, selected-timeframe trend and
+  // higher-timeframe structure at every trade-gate setting.
+  const quality = directionQualityGate(candles, result.direction);
+  if (!quality.ok) {
+    return {
+      ...result,
+      direction: "HOLD",
+      strength: 0,
+      gateClears: 0,
+      highCount: 0,
+      opposingHighCount: 0,
+      reason: `Quality gate — ${quality.reason ?? "setup rejected"}`,
+    };
+  }
+  return result;
 }
 
 export const isAgentName = (n: string): n is (typeof AI_AGENTS)[number] =>
@@ -1552,4 +1658,307 @@ export function directionQualityGate(
     }
   }
   return { ok: true, reason: null, efficiency, trendAligned, htfAligned };
+}
+
+// ---------------------------------------------------------------------------
+// Bull/Bear clock — signed pressure + phase time on the active feed
+// ---------------------------------------------------------------------------
+
+/** Minimum real candles before the clock can speak. */
+export const CLOCK_MIN_CANDLES = 24;
+
+/** Look-back window of the clock, in candles. */
+export const CLOCK_WINDOW = 60;
+
+/** Pressure inside ±this band is a neutral clock (no side). */
+export const CLOCK_NEUTRAL_BAND = 15;
+
+/** Absolute strength a direction must show before the gate allows an entry. */
+export const CLOCK_STRENGTH_FLOOR = 40;
+
+/** Pressure at or beyond this is the exhaustion band (measured ~top 2% of real 1m reads). */
+export const CLOCK_EXHAUSTION = 65;
+
+/** Close distance from EMA(8), in ATR, that counts as a stretched move. */
+export const CLOCK_STRETCH_ATR = 1.5;
+
+/** Move size from the run's start, in ATR, that counts as already travelled. */
+export const CLOCK_TRAVELLED_ATR = 2;
+
+/** Phase time (seconds) that counts as a long, mature run. */
+export const CLOCK_LONG_RUN_SECONDS = 900;
+
+/** Reversal risk above this holds the entry — the move is late. */
+export const CLOCK_RISK_CAP = 50;
+
+export interface BullBearClock {
+  /** Current side of the clock. */
+  phase: "BULL" | "BEAR" | "NEUTRAL";
+  /** Signed pressure, −100 (full bear) … +100 (full bull). */
+  pressure: number;
+  /** Absolute strength of the read, 0-100 (size of the evidence). */
+  strength: number;
+  /** Seconds the current side has held without a flip. */
+  holdSeconds: number;
+  /** 0-100 chance the side is late (exhaustion, divergence, chop). */
+  reversalRisk: number;
+  /** True when pressure is in the exhaustion band. */
+  exhausted: boolean;
+  /** Support of the working window (lowest low). */
+  support: number;
+  /** Resistance of the working window (highest high). */
+  resistance: number;
+  /** Working zone — last 3 candles' range. */
+  zoneLow: number;
+  zoneHigh: number;
+  /** Real candles the clock read. */
+  candles: number;
+  /** Plain-language read (why the clock sits where it does). */
+  reason: string;
+}
+
+/**
+ * The BULL/BEAR CLOCK — one signed number that says which side owns the
+ * active pair + timeframe, how much pressure stands behind it, and how long
+ * that side has held. It reads ONLY the real candle history of the selected
+ * feed (no simulation, no external site):
+ *
+ *   • BODY FLOW      — recency-weighted candle bodies (close vs open) over
+ *                      the last 60 candles, normalised by each candle range.
+ *   • PRICE LEAN     — close distance from the EMA(8), in ATR units.
+ *   • TREND SLOPE    — EMA(8) vs EMA(21), in ATR units.
+ *
+ * The three parts sum into the pressure dial (−100 … +100). Pressure outside
+ * the ±15 band gives the clock a side. A side reads 40 % at the band edge (the
+ * CLOCK_STRENGTH_FLOOR) and climbs to 100 with the size of the pressure above
+ * the band and the Kaufman efficiency of the same window, so a clean one-way
+ * move reads stronger than a wide, choppy push of the same size — and a side
+ * the clock can name always clears the gate's minimum strength.
+ *
+ * The phase clock counts how many candles in a row the same side held, and
+ * turns that into real seconds from the candle timestamps. A phase that has
+ * held too long, sits against the EMA trend, prints an RSI extreme or rides
+ * on chop carries a HIGH reversal risk — the gate holds that entry because
+ * the move is late, not fresh.
+ */
+export function bullBearClock(candles: Candle[]): BullBearClock {
+  const empty: BullBearClock = {
+    phase: "NEUTRAL",
+    pressure: 0,
+    strength: 0,
+    holdSeconds: 0,
+    reversalRisk: 0,
+    exhausted: false,
+    support: 0,
+    resistance: 0,
+    zoneLow: 0,
+    zoneHigh: 0,
+    candles: candles.length,
+    reason: `Warming up — ${CLOCK_MIN_CANDLES} candles needed for the bull/bear clock`,
+  };
+  if (candles.length < CLOCK_MIN_CANDLES) return empty;
+
+  const closes = candles.map((c) => c.close);
+  const atrV = atr(candles, 14) || 1;
+  const e8 = ema(closes, 8);
+  const fast = last(e8);
+  const slow = last(ema(closes, 21));
+  const lastCandle = last(candles);
+
+  const window = candles.slice(-CLOCK_WINDOW);
+
+  // 1) Recency-weighted body flow (−1 … +1).
+  let bodySum = 0;
+  let weightSum = 0;
+  for (let i = 0; i < window.length; i++) {
+    const c = window[i];
+    const range = c.high - c.low;
+    const body = range === 0 ? 0 : (c.close - c.open) / range;
+    const w = Math.pow(1.1, i);
+    bodySum += w * clamp(body, -1, 1);
+    weightSum += w;
+  }
+  const bodyFlow = weightSum === 0 ? 0 : bodySum / weightSum;
+
+  // 2) Price lean vs EMA(8) and 3) trend slope vs EMA(21), both in ATR units.
+  const lean = clamp((lastCandle.close - fast) / atrV, -1, 1);
+  const slope = clamp(((fast - slow) / atrV) * 0.6, -1, 1);
+
+  const pressure = Math.round(clamp(bodyFlow * 45 + lean * 25 + slope * 30, -100, 100));
+  const phase: BullBearClock["phase"] =
+    pressure >= CLOCK_NEUTRAL_BAND
+      ? "BULL"
+      : pressure <= -CLOCK_NEUTRAL_BAND
+        ? "BEAR"
+        : "NEUTRAL";
+
+  // Per-candle signed read — used to time how long the side has held.
+  const series = window.map((c, i) => {
+    const absIdx = candles.length - window.length + i;
+    const range = c.high - c.low;
+    const body = range === 0 ? 0 : (c.close - c.open) / range;
+    const dist = clamp((c.close - e8[absIdx]) / atrV, -1, 1);
+    return clamp(body * 0.6 + dist * 0.4, -1, 1);
+  });
+  const sign = pressure >= 0 ? 1 : -1;
+  let holdCount = 0;
+  for (let i = series.length - 1; i >= 0; i--) {
+    if (series[i] * sign < 0.12) break;
+    holdCount++;
+  }
+  const runStart = window[Math.max(0, window.length - holdCount)] ?? lastCandle;
+  const holdSeconds = Math.max(
+    0,
+    Math.round((lastCandle.time - runStart.time) / 1000),
+  );
+
+  // Absolute strength (0-100). A NEUTRAL clock reads inside the band, below
+  // the floor: it has no side to size. A BULL/BEAR clock starts AT the floor
+  // the moment it clears the neutral band and climbs from there with the size
+  // of the pressure and the cleanliness of the path (Kaufman efficiency). The
+  // floor is therefore the band edge in strength units: a side the clock can
+  // name always clears the gate's minimum strength, so the gate holds only on
+  // no side, an opposing side or a late move.
+  const eff = clamp(efficiencyRatio(candles), 0, 1);
+  const span = 100 - CLOCK_STRENGTH_FLOOR;
+  const evidence = clamp(
+    (Math.abs(pressure) - CLOCK_NEUTRAL_BAND) / (100 - CLOCK_NEUTRAL_BAND),
+    0,
+    1,
+  );
+  const strength = Math.round(
+    phase === "NEUTRAL"
+      ? clamp(Math.abs(pressure), 0, CLOCK_NEUTRAL_BAND)
+      : clamp(
+          CLOCK_STRENGTH_FLOOR + span * (evidence * 0.75 + eff * 0.25),
+          CLOCK_STRENGTH_FLOOR,
+          100,
+        ),
+  );
+
+  // Reversal risk — how LATE the move is. Tuned on real 1m gold candles:
+  // a strong pressure read is NOT late by itself (a fresh reversal prints its
+  // strongest pressure at the start), so strength is never scored as risk.
+  // The score uses four late signs and two corroborating signs:
+  //   1. AGAINST TREND — pressure says one side while EMA(8)/EMA(21) say the
+  //      other: the clearest late read (40).
+  //   2. TRAVELLED     — the side already ran ≥2 ATR from the run's start (15).
+  //   3. MATURE RUN    — the side has held 15 minutes or more (15).
+  //   4. CHOP          — efficiency below the quality floor (15).
+  //   5. STRETCH / RSI EXTREME — +10 each, only when a sign above already
+  //      fired, because both scale with the same momentum as the pressure read.
+  // Anything at or below CLOCK_RISK_CAP stays tradeable.
+  let reversalRisk = 0;
+  if (phase !== "NEUTRAL") {
+    const rsiNow = last(rsiSeries(closes, 14));
+    const stretch = Math.abs(lastCandle.close - fast) / atrV;
+    const travelled = Math.abs(lastCandle.close - runStart.close) / atrV;
+    const againstTrend =
+      (phase === "BULL" && fast < slow) || (phase === "BEAR" && fast > slow);
+    if (againstTrend) reversalRisk += 40; // the side fights the EMA trend
+    if (travelled >= CLOCK_TRAVELLED_ATR) reversalRisk += 15; // the move already ran
+    if (holdSeconds >= CLOCK_LONG_RUN_SECONDS) reversalRisk += 15; // mature run
+    if (eff < QUALITY_EFFICIENCY_FLOOR) reversalRisk += 15; // chop behind it
+    if (reversalRisk > 0) {
+      if (stretch > CLOCK_STRETCH_ATR) reversalRisk += 10; // stretched price
+      if (phase === "BULL" ? rsiNow > 72 : rsiNow < 28) reversalRisk += 10; // RSI extreme
+    }
+    reversalRisk = Math.round(clamp(reversalRisk, 0, 100));
+  }
+
+  // Working zone + the wider support/resistance the clock reads.
+  const zone = candles.slice(-3);
+  const wide = candles.slice(-20);
+  const zoneLow = Math.min(...zone.map((c) => c.low));
+  const zoneHigh = Math.max(...zone.map((c) => c.high));
+  const support = Math.min(...wide.map((c) => c.low));
+  const resistance = Math.max(...wide.map((c) => c.high));
+
+  const reason =
+    phase === "NEUTRAL"
+      ? `Neutral clock — pressure ${pressure >= 0 ? "+" : ""}${pressure} inside the ±${CLOCK_NEUTRAL_BAND} band`
+      : `${phase} clock — pressure ${pressure >= 0 ? "+" : ""}${pressure}, strength ${strength}%, held ${holdSeconds}s, reversal risk ${reversalRisk}%`;
+
+  return {
+    phase,
+    pressure,
+    strength,
+    holdSeconds,
+    reversalRisk,
+    exhausted: Math.abs(pressure) >= CLOCK_EXHAUSTION,
+    support,
+    resistance,
+    zoneLow,
+    zoneHigh,
+    candles: candles.length,
+    reason,
+  };
+}
+
+export interface ClockGateResult {
+  ok: boolean;
+  reason: string | null;
+}
+
+/**
+ * Clock gate — the entry must agree with the clock's own side, must carry the
+ * minimum absolute strength and must not be late. Used by the auto cycle (and
+ * by the terminal signal the auto bots read), so every execution needs the
+ * same signed read: no side, weak side, opposing side or a late side = HOLD.
+ */
+export function clockGate(
+  clock: BullBearClock,
+  direction: Exclude<Vote, "HOLD">,
+  strengthFloor = CLOCK_STRENGTH_FLOOR,
+  riskCap = CLOCK_RISK_CAP,
+): ClockGateResult {
+  const sign = clock.pressure >= 0 ? "+" : "";
+  if (clock.candles < CLOCK_MIN_CANDLES) {
+    return { ok: false, reason: clock.reason };
+  }
+  if (clock.phase === "NEUTRAL") {
+    return {
+      ok: false,
+      reason: `Bull/bear clock neutral — pressure ${sign}${clock.pressure} inside the ±${CLOCK_NEUTRAL_BAND} band`,
+    };
+  }
+  // The clock speaks in sides (BULL/BEAR); an entry speaks in orders
+  // (BUY/SELL). Map the side once so the comparison is order-to-order.
+  const side: Exclude<Vote, "HOLD"> = clock.phase === "BULL" ? "BUY" : "SELL";
+  if (side !== direction) {
+    return {
+      ok: false,
+      reason: `Bull/bear clock opposes — ${clock.phase} pressure ${sign}${clock.pressure} (strength ${clock.strength}%) against ${direction}`,
+    };
+  }
+  // Late is reported before weak: a set-up that is both weak and late should
+  // explain the stronger reason (the move is over), not just the weak number.
+  if (clock.reversalRisk > riskCap) {
+    return {
+      ok: false,
+      reason: `Bull/bear clock late — reversal risk ${clock.reversalRisk}% above the ${riskCap}% cap`,
+    };
+  }
+  if (clock.strength < strengthFloor) {
+    return {
+      ok: false,
+      reason: `Bull/bear clock weak — ${clock.phase} strength ${clock.strength}% below the ${strengthFloor}% floor`,
+    };
+  }
+  return { ok: true, reason: null };
+}
+
+/**
+ * Manual-entry late guard — a physical click is held only when the clock
+ * marks the market as LATE (reversal risk above the cap): exhaustion, a trend
+ * that has run too long or chop behind the move. A neutral clock, a weak
+ * clock or a deliberate fade from the trader never blocks a manual entry —
+ * the trader stays in charge, and the execution still goes through the
+ * route/audit pipeline.
+ */
+export function clockLate(
+  clock: BullBearClock,
+  riskCap = CLOCK_RISK_CAP,
+): boolean {
+  return clock.candles >= CLOCK_MIN_CANDLES && clock.reversalRisk > riskCap;
 }

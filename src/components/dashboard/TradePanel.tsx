@@ -7,6 +7,7 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { BotCards } from "@/components/dashboard/BotCards";
 import { ExecutionPipeline } from "@/components/dashboard/ExecutionPipeline";
 import { TradeThroughPanel } from "@/components/dashboard/TradeThroughPanel";
 import { Progress } from "@/components/ui/progress";
@@ -686,104 +687,7 @@ export function TradePanel({ t }: { t: TradingTerminal }) {
           </div>
         )}
 
-        {/* 3 Autonomous Bots — independent real-time display */}
-        <div className="rounded-lg border border-border/60 bg-card/60 p-3">
-          <p className="mb-2 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-            🤖 3 Autonomous Trading Bots
-          </p>
-          <div className="space-y-2">
-            {/* Telegram NLP Bot */}
-            {t.botResults?.TELEGRAM_NLP && (
-              <div className="flex items-center justify-between rounded-md border border-cyan-500/30 bg-cyan-500/5 px-2 py-1.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[9px] font-bold text-cyan-400">📡 TELEGRAM_NLP</span>
-                  <span className={`inline-flex items-center rounded px-1 py-0.5 text-[8px] font-bold ${
-                    t.botResults.TELEGRAM_NLP.direction === "BUY" ? "bg-emerald-500/20 text-emerald-400" :
-                    t.botResults.TELEGRAM_NLP.direction === "SELL" ? "bg-red-500/20 text-red-400" :
-                    "bg-zinc-500/20 text-zinc-400"
-                  }`}>
-                    {t.botResults.TELEGRAM_NLP.direction === "BUY" ? "🟢 BUY" :
-                     t.botResults.TELEGRAM_NLP.direction === "SELL" ? "🔴 SELL" : "⏸️ HOLD"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[8px] text-muted-foreground">
-                  <span>Conf: <span className="font-bold text-foreground">{t.botResults.TELEGRAM_NLP.confidence}%</span></span>
-                  <span>Win: <span className={`font-bold ${t.botResults.TELEGRAM_NLP.winRate >= 60 ? "text-emerald-400" : t.botResults.TELEGRAM_NLP.winRate >= 50 ? "text-amber-400" : "text-red-400"}`}>{t.botResults.TELEGRAM_NLP.winRate}%</span></span>
-                  <span>{t.botResults.TELEGRAM_NLP.totalTrades} trades</span>
-                  <span className={`rounded px-1 py-0.5 text-[7px] font-bold ${t.botResults.TELEGRAM_NLP.gateCleared ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
-                    {t.botResults.TELEGRAM_NLP.gateOn ? (t.botResults.TELEGRAM_NLP.gateCleared ? "GATE ✓" : "GATE ✗") : "GATE OFF"}
-                  </span>
-                  {t.botResults.TELEGRAM_NLP.holdReason && (
-                    <span className="max-w-[140px] truncate text-[7px] text-muted-foreground/60" title={t.botResults.TELEGRAM_NLP.holdReason}>
-                      {t.botResults.TELEGRAM_NLP.holdReason}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-            {/* Neural Network Bot */}
-            {t.botResults?.NEURAL_NETWORK && (
-              <div className="flex items-center justify-between rounded-md border border-purple-500/30 bg-purple-500/5 px-2 py-1.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[9px] font-bold text-purple-400">🧠 NEURAL_NETWORK</span>
-                  <span className={`inline-flex items-center rounded px-1 py-0.5 text-[8px] font-bold ${
-                    t.botResults.NEURAL_NETWORK.direction === "BUY" ? "bg-emerald-500/20 text-emerald-400" :
-                    t.botResults.NEURAL_NETWORK.direction === "SELL" ? "bg-red-500/20 text-red-400" :
-                    "bg-zinc-500/20 text-zinc-400"
-                  }`}>
-                    {t.botResults.NEURAL_NETWORK.direction === "BUY" ? "🟢 BUY" :
-                     t.botResults.NEURAL_NETWORK.direction === "SELL" ? "🔴 SELL" : "⏸️ HOLD"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[8px] text-muted-foreground">
-                  <span>Conf: <span className="font-bold text-foreground">{t.botResults.NEURAL_NETWORK.confidence}%</span></span>
-                  <span>Win: <span className={`font-bold ${t.botResults.NEURAL_NETWORK.winRate >= 60 ? "text-emerald-400" : t.botResults.NEURAL_NETWORK.winRate >= 50 ? "text-amber-400" : "text-red-400"}`}>{t.botResults.NEURAL_NETWORK.winRate}%</span></span>
-                  <span>{t.botResults.NEURAL_NETWORK.totalTrades} trades</span>
-                  <span className={`rounded px-1 py-0.5 text-[7px] font-bold ${t.botResults.NEURAL_NETWORK.gateCleared ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
-                    {t.botResults.NEURAL_NETWORK.gateOn ? (t.botResults.NEURAL_NETWORK.gateCleared ? "GATE ✓" : "GATE ✗") : "GATE OFF"}
-                  </span>
-                  {t.botResults.NEURAL_NETWORK.holdReason && (
-                    <span className="max-w-[140px] truncate text-[7px] text-muted-foreground/60" title={t.botResults.NEURAL_NETWORK.holdReason}>
-                      {t.botResults.NEURAL_NETWORK.holdReason}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-            {/* AI Agent Bot */}
-            {t.botResults?.AI_AGENT && (
-              <div className="flex items-center justify-between rounded-md border border-amber-500/30 bg-amber-500/5 px-2 py-1.5">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-[9px] font-bold text-amber-400">⚡ AI_AGENT</span>
-                  <span className={`inline-flex items-center rounded px-1 py-0.5 text-[8px] font-bold ${
-                    t.botResults.AI_AGENT.direction === "BUY" ? "bg-emerald-500/20 text-emerald-400" :
-                    t.botResults.AI_AGENT.direction === "SELL" ? "bg-red-500/20 text-red-400" :
-                    "bg-zinc-500/20 text-zinc-400"
-                  }`}>
-                    {t.botResults.AI_AGENT.direction === "BUY" ? "🟢 BUY" :
-                     t.botResults.AI_AGENT.direction === "SELL" ? "🔴 SELL" : "⏸️ HOLD"}
-                  </span>
-                  <span className="rounded bg-zinc-500/20 px-1 py-0.5 text-[7px] font-bold text-zinc-400">
-                    {t.scanMode === "dissemble" ? "DISSEMBLE (default)" : "ENSEMBLE"}
-                  </span>
-                </div>
-                <div className="flex items-center gap-2 text-[8px] text-muted-foreground">
-                  <span>Conf: <span className="font-bold text-foreground">{t.botResults.AI_AGENT.confidence}%</span></span>
-                  <span>Win: <span className={`font-bold ${t.botResults.AI_AGENT.winRate >= 60 ? "text-emerald-400" : t.botResults.AI_AGENT.winRate >= 50 ? "text-amber-400" : "text-red-400"}`}>{t.botResults.AI_AGENT.winRate}%</span></span>
-                  <span>{t.botResults.AI_AGENT.totalTrades} trades</span>
-                  <span className={`rounded px-1 py-0.5 text-[7px] font-bold ${t.botResults.AI_AGENT.gateCleared ? "bg-emerald-500/20 text-emerald-400" : "bg-red-500/20 text-red-400"}`}>
-                    {t.botResults.AI_AGENT.gateOn ? (t.botResults.AI_AGENT.gateCleared ? "GATE ✓" : "GATE ✗") : "GATE OFF"}
-                  </span>
-                  {t.botResults.AI_AGENT.holdReason && (
-                    <span className="max-w-[140px] truncate text-[7px] text-muted-foreground/60" title={t.botResults.AI_AGENT.holdReason}>
-                      {t.botResults.AI_AGENT.holdReason}
-                    </span>
-                  )}
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
+        <BotCards results={t.botResults} scanMode={t.scanMode} />
 
         {/* Telegram Channel Manager — add/remove custom Telegram channel URLs */}
         <div className="rounded-lg border border-border/60 bg-card/60 p-3">

@@ -166,9 +166,13 @@ describe("neuralArbitrate — QUINTET confluence veto", () => {
   });
 
   it("applies identically under the dissemble scan", () => {
-    const ok = neuralArbitrate(allBuy, "dissemble", true, G, uptrend);
+    // The board carries 84% of its directional weight on BUY, so the blended
+    // dissemble strength reads 89. A 85 bar isolates the veto itself from the
+    // gate admission test.
+    const dissembleGate = 85;
+    const ok = neuralArbitrate(allBuy, "dissemble", true, dissembleGate, uptrend);
     expect(ok.direction).toBe("BUY");
-    const vetoed = neuralArbitrate(allSell, "dissemble", true, G, uptrend);
+    const vetoed = neuralArbitrate(allSell, "dissemble", true, dissembleGate, uptrend);
     expect(vetoed.direction).toBe("HOLD");
     expect(vetoed.reason).toContain("Quintet opposes");
   });

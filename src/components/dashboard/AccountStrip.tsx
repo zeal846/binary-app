@@ -468,6 +468,19 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
   const fundingFallback =
     fundStates.length > 0 && fundStates.some((l) => !isUsableLink(l.state));
 
+  // Mode-dependent balance display logic
+  //   · DEMO feed → only demo balance card (0 default)
+  //   · LIVE feed → only live balance card (0 default)
+  //   · SIMULATED feed → only demo balance card (50000 default, overridable via S)
+  const isSimulated = t.feedMode === "simulated";
+  const isDemo = t.feedMode === "demo";
+  const isLive = t.feedMode === "live";
+  const demoVisible = isDemo || isSimulated;
+  const liveVisible = isLive;
+  // Mode‑dependent default balances (requirements: DEMO→0, LIVE→0, SIMULATED→50000)
+  const demoDefaultBalance = isSimulated ? 50000 : 0;
+  const liveDefaultBalance = 0;
+
   return (
     <div className="mx-auto max-w-[1600px] px-4 pt-4">
       <TickerTape t={t} />
@@ -655,30 +668,40 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
           </div>
         </div>
 
-        {/* Demo + live balances — both visible in real time, plus direct
-            deposit / withdraw links into the selected broker's cabinet */}
+        {/* Balance display is mode-dependent:
+              · DEMO feed → only demo balance card (0 default)
+              · LIVE feed → only live balance card (0 default)
+              · SIMULATED feed → only demo balance card (50000 default, overridable via S) */}
         <div className="flex min-w-[240px] flex-col gap-3">
           {(demo || live) && (
             <p
-              title={`These balances are ${brokerMeta.label}'s OWN demo/live ledgers (${brokerMeta.domain}) — each connected broker keeps its own, never mixed. Press S to open the balance-sync editor for the active account, pre-filled with the last known balance.`}
+              title={
+                isDemo
+                  ? "Demo mode — sync the demo balance to the connected broker (S) to switch to the real DEMO feed"
+                  : isLive
+                    ? "Live mode — sync the live balance to the connected broker (S) before any trade executes"
+                    : "SIMULATED mode — demo balance is 50000 by default, sync via (S) to override"
+              }
               className="flex items-center justify-center gap-1 text-center text-[9px] text-muted-foreground/50"
             >
               <span className="font-bold text-muted-foreground/70">
                 {brokerMeta.label}
               </span>
-              <span>· demo/live · sync active balance — press</span>
+              <span>· {
+                isDemo ? "demo" : isLive ? "live" : "simulated"
+              }· sync active balance — press</span>
               <Kbd className="h-4 min-w-4 px-1 text-[8px]">S</Kbd>
             </p>
           )}
-          <div className="grid grid-cols-2 gap-3">
+          {demoVisible && (
             <BalanceCard
               label="Demo"
-              value={demo?.balance ?? null}
-              active={t.accountType === "demo"}
+              value={demoVisible ? (demo?.balance ?? demoDefaultBalance) : null}
+              active={t.accountType === "demo" && demoVisible}
               tone="up"
-              low={demo?.balance != null && demo.balance < t.riskAmount}
-              onReset={t.accountType === "demo" ? t.resetBalance : undefined}
-              onSync={demo ? (v) => t.setAccountBalance(demo._id, v) : undefined}
+              low={demoVisible && demo?.balance != null && demo.balance < t.riskAmount}
+              onReset={t.accountType === "demo" && demoVisible ? t.resetBalance : undefined}
+              onSync={demoVisible && demo ? (v) => t.setAccountBalance(demo._id, v) : undefined}
               brokerLabel={brokerMeta.label}
               connected={brokerConnected}
               onOpenCabinet={openCabinet}
@@ -689,13 +712,15 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
               settledSinceSync={settledSinceSync(demo)}
               stale={demo?.syncedAt != null && t.now - demo.syncedAt > STALE_SYNC_MS}
             />
+          )}
+          {liveVisible && (
             <BalanceCard
               label="Live"
-              value={live?.balance ?? null}
-              active={t.accountType === "live"}
+              value={liveVisible ? (live?.balance ?? liveDefaultBalance) : null}
+              active={t.accountType === "live" && liveVisible}
               tone="down"
-              low={live?.balance != null && live.balance < t.riskAmount}
-              onSync={live ? (v) => t.setAccountBalance(live._id, v) : undefined}
+              low={liveVisible && live?.balance != null && live.balance < t.riskAmount}
+              onSync={liveVisible && live ? (v) => t.setAccountBalance(live._id, v) : undefined}
               brokerLabel={brokerMeta.label}
               connected={brokerConnected}
               onOpenCabinet={openCabinet}
@@ -706,7 +731,7 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
               settledSinceSync={settledSinceSync(live)}
               stale={live?.syncedAt != null && t.now - live.syncedAt > STALE_SYNC_MS}
             />
-          </div>
+          )}
 
           {/* Funding — opens the active broker's cabinet funding pages directly */}
           <div className="flex items-center justify-between gap-2">

@@ -151,12 +151,44 @@ function normalise(text: string): string {
 // Confidence calibration
 // ---------------------------------------------------------------------------
 
-function calibrate(hasDir: boolean, hasAsset: boolean, hasTf: boolean): number {
-  if (!hasDir) return 30;
+/** Highest confidence the parser speaks — the shared scale ceiling. */
+export const PARSER_CONFIDENCE_CAP = 97;
+
+/**
+ * Confidence calibration from the evidence the single regex pass collected.
+ * Every part is measured in the message, never assumed:
+ *   - direction present  → 55 (no direction: 30, unusable)
+ *   - asset named        → +15
+ *   - timeframe named    → +13
+ *   - repetition         → +2 per extra direction token, max +5
+ *   - claimed strength   → up to +12 (the channel's own conviction)
+ *   - both directions    → penalty, the message is commentary not a signal
+ * The result is capped at the scale ceiling and spread with a soft knee, so
+ * repeated signals do not all print the same number.
+ */
+function calibrate(e: {
+  hasDir: boolean;
+  hasAsset: boolean;
+  hasTf: boolean;
+  agreeing: number;
+  conflicting: number;
+  strengthClaimed: number;
+}): number {
+  if (!e.hasDir) return 30;
   let base = 55;
-  if (hasAsset) base += 15;
-  if (hasTf) base += 13;
-  return Math.min(98, base);
+  if (e.hasAsset) base += 15;
+  if (e.hasTf) base += 13;
+  base += Math.min(5, Math.max(0, e.agreeing - 1) * 2);
+  if (e.strengthClaimed >= 50) base += Math.min(12, (e.strengthClaimed - 50) * 0.25);
+  if (e.conflicting > 0) base -= Math.min(20, 8 + e.conflicting * 4);
+  const v = Math.max(0, Math.min(100, Math.round(base)));
+  // Soft cap above 78 — the top of the scale stays rare.
+  if (v <= 78) return v;
+  const t = (v - 78) / 22;
+  return Math.min(
+    PARSER_CONFIDENCE_CAP,
+    Math.round(78 + (PARSER_CONFIDENCE_CAP - 78) * (1 - Math.pow(1 - t, 1.7))),
+  );
 }
 
 /**
@@ -227,9 +259,14 @@ export function parseTelegramSignal(
   else if (sellScore > buyScore) direction = "SELL";
 
   const hasDir = direction !== "HOLD";
-  const rawConf = calibrate(hasDir, asset !== null, tf !== null);
-  const boost = strengthClaimed >= 50 ? Math.floor((strengthClaimed - 50) / 10) : 0;
-  const confidence = Math.min(98, rawConf + boost);
+  const confidence = calibrate({
+    hasDir,
+    hasAsset: asset !== null,
+    hasTf: tf !== null,
+    agreeing: direction === "BUY" ? buyScore : sellScore,
+    conflicting: direction === "BUY" ? sellScore : buyScore,
+    strengthClaimed,
+  });
 
   return {
     direction,

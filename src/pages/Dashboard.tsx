@@ -7,6 +7,7 @@ import { DesktopDownloadsCard } from "@/components/dashboard/DesktopDownloadsCar
 import { PoweredByShcs } from "@/components/PoweredByShcs";
 import { AccountStrip } from "@/components/dashboard/AccountStrip";
 import { ChartCard } from "@/components/dashboard/ChartCard";
+import { BullBearClockCard } from "@/components/dashboard/BullBearClockCard";
 import { AgentsCard, ConsensusCard } from "@/components/dashboard/ConsensusCards";
 import { MarketSessionsCard, NewsFilterCard } from "@/components/dashboard/MarketInfoCards";
 import { MyAccessPanel } from "@/components/dashboard/MyAccessPanel";
@@ -81,6 +82,9 @@ export default function Dashboard() {
       <main className="mx-auto grid max-w-[1600px] gap-4 px-4 py-4 xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="flex min-w-0 flex-col gap-4">
           <ChartCard t={t} />
+          <div className="min-w-0">
+            <BullBearClockCard t={t} />
+          </div>
           <div className="order-5 min-w-0 lg:order-none">
             <StatsRow t={t} />
           </div>

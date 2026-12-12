@@ -3,8 +3,10 @@ import {
   runTelegramNlpBot,
   runNeuralNetworkBot,
   runAiAgentBot,
+  gateBotWithClock,
   TELEGRAM_CHANNELS,
 } from "../bots";
+import { bullBearClock } from "../signal-engine";
 import type { BotExecutionContext, AiAgentBotExecutionContext } from "../bots";
 import type { Candle } from "../market";
 
@@ -281,6 +283,66 @@ describe("runNeuralNetworkBot", () => {
 });
 
 // ---------------------------------------------------------------------------
+// Neural Network Bot — decisive side, ATR units
+// ---------------------------------------------------------------------------
+
+/** Deterministic straight ramp — no randomness, same shape at any scale. */
+function ramp(start: number, step: number, count = 60): Candle[] {
+  return Array.from({ length: count }, (_, i) => {
+    const open = start + step * i;
+    const close = open + step;
+    return {
+      time: 1_700_000_000_000 + i * 60_000,
+      open,
+      close,
+      high: Math.max(open, close) + Math.abs(step) * 0.25,
+      low: Math.min(open, close) - Math.abs(step) * 0.25,
+    };
+  });
+}
+
+const neuralCtx = (candles: Candle[]) => ({
+  candles,
+  tradeGate: { enabled: false, threshold: 0 },
+  winRateConfig: { minWinRate: 55, minSampleSize: 5 },
+  settledTrades: [],
+  running: true,
+});
+
+describe("runNeuralNetworkBot — decisive side", () => {
+  it("picks BUY on a clean up run and SELL on its mirror", () => {
+    const up = runNeuralNetworkBot(neuralCtx(ramp(2300, 2)));
+    const down = runNeuralNetworkBot(neuralCtx(ramp(2400, -2)));
+    expect(up.direction).toBe("BUY");
+    expect(down.direction).toBe("SELL");
+    expect(up.confidence).toBeGreaterThan(50);
+    expect(down.confidence).toBeGreaterThan(50);
+  });
+
+  it("reads the same shape at 100× the price scale (ATR units)", () => {
+    const small = runNeuralNetworkBot(neuralCtx(ramp(23, 2)));
+    const large = runNeuralNetworkBot(neuralCtx(ramp(2300, 200)));
+    expect(small.direction).toBe(large.direction);
+    expect(Math.abs(small.confidence - large.confidence)).toBeLessThanOrEqual(1);
+  });
+
+  it("holds when the tape has no side", () => {
+    const result = runNeuralNetworkBot(neuralCtx(choppy()));
+    expect(result.direction).toBe("HOLD");
+  });
+
+  it("trusts a stretched, late run no more than a steady one", () => {
+    const steady = runNeuralNetworkBot(neuralCtx(ramp(2300, 1)));
+    const flat = ramp(2300, 0, 90).map((c) => ({ ...c, close: 2300, open: 2300 }));
+    const burst = [...flat, ...ramp(2300, 6, 20)];
+    const late = runNeuralNetworkBot(neuralCtx(burst));
+    if (late.direction === "BUY") {
+      expect(late.confidence).toBeLessThanOrEqual(steady.confidence);
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
 // AI Agent Bot
 // ---------------------------------------------------------------------------
 
@@ -319,19 +381,46 @@ describe("runAiAgentBot", () => {
     expect(result.gateOn).toBe(false);
   });
 
-  it("dissemble: holds when only 1 agent votes winning direction", () => {
+  it("dissemble: the board side wins over a lone loud agent", () => {
     const result = runAiAgentBot(baseAiCtx({
       agentVotes: [
-        { name: "CLAUDE", vote: "BUY", confidence: 80 },
+        { name: "CLAUDE", vote: "BUY", confidence: 95 },
         { name: "DEEPSEEK", vote: "SELL", confidence: 70 },
         { name: "CHATGPT", vote: "SELL", confidence: 65 },
       ],
       tradeGate: { enabled: false, threshold: 60 },
     }));
-    // The best agent is BUY 80, but only 1 agent in BUY direction.
-    // Dissemble requires ≥2 agents to agree. Should HOLD.
+    // One 95% BUY does not outvote two SELL agents (135 weight). The side
+    // comes from the board, not from the loudest single agent.
+    expect(result.direction).toBe("SELL");
+    expect(result.gateCleared).toBe(true);
+  });
+
+  it("dissemble: holds when only 1 agent is directional at all", () => {
+    const result = runAiAgentBot(baseAiCtx({
+      agentVotes: [
+        { name: "CLAUDE", vote: "BUY", confidence: 80 },
+        { name: "DEEPSEEK", vote: "HOLD", confidence: 30 },
+      ],
+      tradeGate: { enabled: false, threshold: 60 },
+    }));
     expect(result.direction).toBe("HOLD");
     expect(result.holdReason).toContain("1 agent");
+  });
+
+  it("dissemble: holds when the board weight lead is narrow", () => {
+    const result = runAiAgentBot(baseAiCtx({
+      agentVotes: [
+        { name: "CLAUDE", vote: "BUY", confidence: 70 },
+        { name: "DEEPSEEK", vote: "BUY", confidence: 60 },
+        { name: "CHATGPT", vote: "SELL", confidence: 66 },
+        { name: "GEMINI", vote: "SELL", confidence: 55 },
+      ],
+      tradeGate: { enabled: false, threshold: 60 },
+    }));
+    // 130 vs 121 weight — a real but narrow lead must not force a side.
+    expect(result.direction).toBe("HOLD");
+    expect(result.holdReason).toContain("lead too narrow");
   });
 
   it("ensemble: returns BUY when ≥2 gate-clearing votes dominate", () => {
@@ -439,5 +528,62 @@ describe("runAiAgentBot", () => {
     }));
     expect(result.winRate).toBe(70);
     expect(result.winRateCleared).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Bull/bear clock gate on the bot cards
+// ---------------------------------------------------------------------------
+
+/** Deterministic ramp — the clock and the bot both read the SAME candles. */
+function rampCandles(start: number, step: number, count = 40): Candle[] {
+  return Array.from({ length: count }, (_, i) => {
+    const open = start + step * i;
+    const close = open + step;
+    return {
+      time: i * 60_000,
+      open,
+      close,
+      high: Math.max(open, close) + 0.5,
+      low: Math.min(open, close) - 0.5,
+    };
+  });
+}
+
+describe("gateBotWithClock", () => {
+  const up = rampCandles(2300, 2);
+  const down = rampCandles(2400, -2);
+  const ctx = {
+    candles: up,
+    tradeGate: { enabled: true, threshold: 70 },
+    winRateConfig: { minWinRate: 55, minSampleSize: 5 },
+    settledTrades: [],
+    running: true,
+  };
+
+  it("keeps a bot verdict the clock agrees with", () => {
+    const bot = runNeuralNetworkBot(ctx);
+    expect(bot.direction).toBe("BUY");
+    const gated = gateBotWithClock(bot, bullBearClock(up));
+    expect(gated.direction).toBe("BUY");
+    expect(gated.clockHeld).toBeUndefined();
+  });
+
+  it("holds the bot when the clock sits on the opposing side", () => {
+    const bot = runNeuralNetworkBot(ctx);
+    const gated = gateBotWithClock(bot, bullBearClock(down));
+    expect(gated.direction).toBe("HOLD");
+    expect(gated.clockHeld).toBe(true);
+    expect(gated.rawDirection).toBe("BUY");
+    expect(gated.holdReason).toContain("clock-holds");
+    // The bot's own trade gate still reports its own result.
+    expect(gated.gateCleared).toBe(true);
+  });
+
+  it("leaves a bot HOLD and a missing clock untouched", () => {
+    const bot = runNeuralNetworkBot(ctx);
+    const hold = { ...bot, direction: "HOLD" as const };
+    expect(gateBotWithClock(hold, bullBearClock(down))).toBe(hold);
+    expect(gateBotWithClock(bot, null)).toBe(bot);
   });
 });
