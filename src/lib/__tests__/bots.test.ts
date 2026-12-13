@@ -6,7 +6,7 @@ import {
   gateBotWithClock,
   TELEGRAM_CHANNELS,
 } from "../bots";
-import { bullBearClock } from "../signal-engine";
+import { bullBearClock, effectiveTradeGate } from "../signal-engine";
 import type { BotExecutionContext, AiAgentBotExecutionContext } from "../bots";
 import type { Candle } from "../market";
 
@@ -260,14 +260,33 @@ describe("runNeuralNetworkBot", () => {
     }
   });
 
-  it("holds when trade gate blocks", () => {
-    const result = runNeuralNetworkBot(baseCtx({
+  it("applies the clamped 99 bar — a shown side clears it, a hold names the gate", () => {
+    // Setting 99 applies the clamped bar (97). Clean ramps are the strongest
+    // reads the candle analyser can produce. At the top setting they normally
+    // hold — but never by showing a number below the bar, and never on
+    // anything other than the gate.
+    const bar = effectiveTradeGate(99);
+    for (const candles of [ramp(2300, 2), ramp(2400, -2)]) {
+      const r = runNeuralNetworkBot(baseCtx({
+        candles,
+        tradeGate: { enabled: true, threshold: 99 },
+      }));
+      if (r.direction === "HOLD") {
+        expect(r.gateCleared).toBe(false);
+        expect(r.holdReason).toContain("trade-gate-blocked");
+      } else {
+        expect(r.gateCleared).toBe(true);
+        expect(r.confidence).toBeGreaterThanOrEqual(bar);
+      }
+    }
+    // A quiet tape still holds on the market filter — the 99 bar does not
+    // turn a regime hold into a gate hold.
+    const flat = runNeuralNetworkBot(baseCtx({
+      candles: choppy(),
       tradeGate: { enabled: true, threshold: 99 },
     }));
-    // Either held by gate or by market analysis
-    if (result.gateCleared === false) {
-      expect(result.direction).toBe("HOLD");
-    }
+    expect(flat.direction).toBe("HOLD");
+    expect(flat.holdReason).toContain("market-choppy");
   });
 
   it("reports win rate from settled trades", () => {

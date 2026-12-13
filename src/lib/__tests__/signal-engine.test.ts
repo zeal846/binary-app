@@ -525,8 +525,10 @@ describe("nlpShapeSignal — NN second option", () => {
       vote("A1", "BUY", 97), vote("A2", "BUY", 96), vote("S1", "SELL", 60),
     ];
     const r = nlpShapeSignal(agents, "BUY", 97, { tradeGateOn: true, tradeGate: 99 });
-    expect(r.strength).toBeGreaterThanOrEqual(effectiveTradeGate(99));
-    expect(r.strength).toBeLessThanOrEqual(CONFIDENCE_CAP);
+    // Exactly the arbiter's 97: the calibration alone reads 96 here, so a
+    // 96/97 result would prove the floor is missing or doubled.
+    expect(effectiveTradeGate(99)).toBe(CONFIDENCE_CAP);
+    expect(r.strength).toBe(CONFIDENCE_CAP);
   });
 
   it("works identically under dissemble and ensemble boards", () => {
