@@ -2,7 +2,8 @@ import { Sparkles } from "lucide-react";
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
 import { Switch } from "@/components/ui/switch";
 import { BROKERS } from "@/convex/lib/constants";
-import type { QuantoraSignal } from "@/lib/quantora";
+import { LIVE_QUOTE_STALE_MS } from "@/lib/market";
+import { QUANTORA_BREAK_EVEN_SHARE, type QuantoraSignal } from "@/lib/quantora";
 
 /**
  * Quantora AI — the app's own contract engine.
@@ -20,6 +21,14 @@ function brokerList(signal: QuantoraSignal): string {
     .join(" · ");
 }
 
+/** Ticket line for a real read; a HOLD carries no ticket at all. */
+function ticketLine(signal: QuantoraSignal): string {
+  if (signal.side === "HOLD") return "";
+  return signal.autoRoutable
+    ? " · auto-routable ticket"
+    : " · signal only — Digit contract, no ticket field";
+}
+
 function sideTone(signal: QuantoraSignal): string {
   if (signal.side === "HOLD") return "bg-muted/60 text-muted-foreground";
   if (signal.direction === "BUY" || signal.side === "RISE" || signal.side === "OVER")
@@ -34,6 +43,10 @@ export function QuantoraPanel({ t }: { t: TradingTerminal }) {
   const autoOn = t.quantoraAutoEnabled ?? false;
   const activeBroker =
     BROKERS.find((b) => b.id === t.broker)?.label ?? t.broker?.toUpperCase();
+  // One source for the two figures the copy quotes, so a constant change can
+  // never leave the panel saying the wrong number.
+  const staleSeconds = Math.round(LIVE_QUOTE_STALE_MS / 1000);
+  const breakEvenPct = Math.round(QUANTORA_BREAK_EVEN_SHARE * 1000) / 10;
 
   return (
     <div
@@ -85,9 +98,7 @@ export function QuantoraPanel({ t }: { t: TradingTerminal }) {
               ) : null}
               <p className="mt-0.5 text-[9px] leading-3.5 text-muted-foreground/70">
                 {brokerList(s)}
-                {s.autoRoutable
-                  ? " · auto-routable ticket"
-                  : " · signal only — Digit contract, no ticket field"}
+                {ticketLine(s)}
               </p>
             </div>
           ))
@@ -101,12 +112,13 @@ export function QuantoraPanel({ t }: { t: TradingTerminal }) {
           </p>
           <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
             {autoOn
-              ? `The app's Rise/Fall read places the bot's entries on ${activeBroker} — only a setup measured above the 54.1% break-even bar, with the same gates, payout guard and band guard still applied.`
+              ? `The app's Rise/Fall read places the bot's entries on ${activeBroker} — only a setup measured above the ${breakEvenPct}% break-even bar, with the same gates, payout guard and band guard still applied.`
               : "OFF — the 17-agent board places the bot's entries. The Quantora board above still reads the market."}
           </p>
           <p className="mt-0.5 text-[9px] leading-3.5 text-muted-foreground/70">
             Rise/Fall is offered by every broker in the app. A read older than
-            10 s on a live feed holds — no trade on a stale price.
+            {` ${staleSeconds} s`} on a live feed holds — no trade on a stale
+            price.
           </p>
         </div>
         <Switch

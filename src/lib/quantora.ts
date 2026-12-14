@@ -338,14 +338,10 @@ function riseFall(
   candles: Candle[],
   pair: string,
   expirySeconds: number,
-  quoteAgeMs?: number,
 ): QuantoraSignal {
   const label = "Rise / Fall";
   if (candles.length < QUANTORA_MIN_CANDLES) {
     return hold("RISE_FALL", label, `needs ${QUANTORA_MIN_CANDLES} candles`);
-  }
-  if (quoteAgeMs != null && quoteAgeMs > LIVE_QUOTE_STALE_MS) {
-    return hold("RISE_FALL", label, staleReason(quoteAgeMs), candles.length);
   }
   const read = measureRiseFallSetup(candles, pair, expirySeconds);
   if (!read) {
@@ -444,11 +440,6 @@ function overUnder(digits: number[]): QuantoraSignal {
   };
 }
 
-/**
- * Match / Differ — a digit that repeats far more or far less than its fair
- * 10% share. Match needs a hot digit; Differ needs a cold one. Both need the
- * clear 95% bar, because a thin digit bias is the house's easiest win.
- */
 /** Digit counts 0–9 for one window. */
 function countDigits(digits: number[]): number[] {
   const counts = new Array<number>(10).fill(0);
@@ -456,14 +447,18 @@ function countDigits(digits: number[]): number[] {
   return counts;
 }
 
+/**
+ * Match / Differ — a digit that repeats far more or far less than its fair
+ * 10% share. Match needs a hot digit; Differ needs a cold one. Both need the
+ * clear 95% bar, because a thin digit bias is the house's easiest win.
+ */
 function matchDiffer(digits: number[]): QuantoraSignal {
   const label = "Match / Differ";
   const n = digits.length;
   if (n < QUANTORA_MIN_DIGIT_SAMPLE) {
     return hold("MATCH_DIFFER", label, `needs ${QUANTORA_MIN_DIGIT_SAMPLE} prices`, n);
   }
-  const counts = new Array<number>(10).fill(0);
-  for (const d of digits) counts[d] += 1;
+  const counts = countDigits(digits);
   // Ten digits compete for the hottest and the coldest place, so one lucky
   // half-window can fake a bias. The winning digit must sit on the same side
   // of its fair 10% share in BOTH halves of the window, then clear the 95%
@@ -537,7 +532,7 @@ export function quantoraSignals(
   }
   const digits = digitsFromCandles(candles, pair);
   return [
-    riseFall(candles, pair, expirySeconds, quoteAgeMs),
+    riseFall(candles, pair, expirySeconds),
     evenOdd(digits),
     overUnder(digits),
     matchDiffer(digits),
