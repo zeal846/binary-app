@@ -1,4 +1,4 @@
-import { ExternalLink, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
 import { Switch } from "@/components/ui/switch";
 import { BROKERS } from "@/convex/lib/constants";
@@ -7,12 +7,11 @@ import type { QuantoraSignal } from "@/lib/quantora";
 /**
  * Quantora AI — the app's own contract engine.
  *
- * The external Quantora product trades Deriv digit contracts from its own
- * cloud and publishes no API. This panel shows the app's own reads of the same
- * four contract families, computed from the candles the terminal already
- * streams for the active pair and expiry. Rise/Fall is the only family the
- * broker order ticket can express, so it is the one the auto switch routes;
- * the digit contracts are Deriv-only signals.
+ * The panel shows the engine's reads of four contract families, computed from
+ * the candles the terminal already streams for the active pair and expiry.
+ * Every broker in the app gets the same reads, gates and parameters. Rise/Fall
+ * is the only family the order ticket can express, so it is the one the auto
+ * switch routes; the digit contracts stay signals on every broker.
  */
 function brokerList(signal: QuantoraSignal): string {
   if (signal.brokers.length >= BROKERS.length) return `all ${BROKERS.length} brokers`;
@@ -76,6 +75,14 @@ export function QuantoraPanel({ t }: { t: TradingTerminal }) {
                   ? s.reason
                   : `${s.confidence}% · ${s.reason}`}
               </p>
+              {s.winRate != null && s.side !== "HOLD" ? (
+                <p
+                  data-testid={`quantora-setup-${s.contract}`}
+                  className="mt-0.5 font-mono text-[9px] font-bold tabular-nums text-violet-200/80"
+                >
+                  measured {s.winRate}% hit · n={s.sample} · z {s.z}
+                </p>
+              ) : null}
               <p className="mt-0.5 text-[9px] leading-3.5 text-muted-foreground/70">
                 {brokerList(s)}
                 {s.autoRoutable
@@ -94,11 +101,12 @@ export function QuantoraPanel({ t }: { t: TradingTerminal }) {
           </p>
           <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
             {autoOn
-              ? `The app's Rise/Fall read places the bot's entries on ${activeBroker} — the same gates, payout guard and band guard still apply.`
+              ? `The app's Rise/Fall read places the bot's entries on ${activeBroker} — only a setup measured above the 54.1% break-even bar, with the same gates, payout guard and band guard still applied.`
               : "OFF — the 17-agent board places the bot's entries. The Quantora board above still reads the market."}
           </p>
           <p className="mt-0.5 text-[9px] leading-3.5 text-muted-foreground/70">
-            Rise/Fall is offered by every broker in the app.
+            Rise/Fall is offered by every broker in the app. A read older than
+            10 s on a live feed holds — no trade on a stale price.
           </p>
         </div>
         <Switch
@@ -111,21 +119,11 @@ export function QuantoraPanel({ t }: { t: TradingTerminal }) {
 
       <p className="mt-1.5 text-[9px] leading-3.5 text-muted-foreground/70">
         Signals are computed from the active pair's own candles — no external
-        account, no copied numbers. Digit contracts (Even/Odd, Over/Under,
-        Match/Differ) exist only on Deriv; the app cannot route them, so it
-        shows them as signals.
+        account, no copied numbers, no external link. Every broker gets the
+        same reads. Digit contracts (Even/Odd, Over/Under, Match/Differ) have
+        no contract-type field in the broker ticket, so the app shows them as
+        signals and never auto-routes them.
       </p>
-
-      <a
-        href="https://optionstradingrobot.com/dashboard"
-        target="_blank"
-        rel="noopener noreferrer"
-        data-testid="quantora-link"
-        className="mt-1 inline-flex items-center gap-1 text-[9px] font-bold text-violet-300/80 hover:text-violet-300"
-      >
-        External product (separate service)
-        <ExternalLink className="size-2.5" />
-      </a>
     </div>
   );
 }

@@ -62,7 +62,18 @@ export interface MarketFeed {
   history: Candle[];
   seedHistory(count: number): Candle[];
   next(bias: TradeBias | null): Candle;
+  /**
+   * Age of the newest REAL quote in ms. Only a live feed has one — the
+   * simulated feed leaves it undefined, so a stale check never blocks it.
+   */
+  quoteAgeMs?(now?: number): number;
 }
+
+/**
+ * A real quote older than this is stale: the 2 s poller missed at least five
+ * updates. The engine must not read or trade a frozen price.
+ */
+export const LIVE_QUOTE_STALE_MS = 10_000;
 
 /**
  * Real-time feed built from live ticks (polled from the backend).
@@ -82,6 +93,8 @@ export class LiveFeed implements MarketFeed {
   readonly pair: string;
   private hi = -Infinity;
   private lo = Infinity;
+  /** Time of the newest applied quote — drives the stale-quote guard. */
+  private tickAt: number | null = null;
   private readonly round: (n: number) => number;
   private readonly jitter: number;
 
@@ -126,8 +139,16 @@ export class LiveFeed implements MarketFeed {
     this.price = this.round(p);
     this.hi = Math.max(this.hi, p);
     this.lo = Math.min(this.lo, p);
-    // Tick timestamp kept for future per-tick analytics; not needed for candles.
-    void t;
+    this.tickAt = t;
+  }
+
+  /**
+   * Age of the newest quote. Infinite before the first tick: seeded candles
+   * are not a quote, so a live feed that has never polled reads as stale.
+   */
+  quoteAgeMs(now = Date.now()): number {
+    if (this.tickAt == null) return Infinity;
+    return Math.max(0, now - this.tickAt);
   }
 
   next(bias: TradeBias | null): Candle {

@@ -167,6 +167,16 @@ describe("LiveFeed", () => {
     expect(feed.price).toBe(2450.5);
   });
 
+  it("reports quote age and reads stale before the first tick", () => {
+    const feed = new LiveFeed(GOLD_START_PRICE);
+    feed.seedHistory(8);
+    // Seeded candles are not a quote.
+    expect(feed.quoteAgeMs(Date.now())).toBe(Infinity);
+    feed.applyTick(2400.5, 1000);
+    expect(feed.quoteAgeMs(4000)).toBe(3000);
+    expect(feed.quoteAgeMs(500)).toBe(0);
+  });
+
   it("closes a candle from the tick price, chaining the open", () => {
     const feed = new LiveFeed(GOLD_START_PRICE);
     feed.seedHistory(3);

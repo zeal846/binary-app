@@ -145,22 +145,23 @@ describe("TradePanel manual trade entry", () => {
     expect(toggleSpikeGuard).toHaveBeenCalled();
   });
 
-  it("shows the app's own Quantora engine, with the external link as a reference", () => {
+  it("shows the app's own broker-neutral Quantora engine, with no external link", () => {
     render(<TradePanel t={stubTerminal()} />);
 
     // The card is the app's own engine, not a link-out-only mirror.
     expect(screen.getByTestId("quantora-panel")).toBeInTheDocument();
     expect(screen.getByText(/Quantora AI — app engine/)).toBeInTheDocument();
-    const link = screen.getByTestId("quantora-link");
-    expect(link).toHaveAttribute(
-      "href",
-      "https://optionstradingrobot.com/dashboard",
-    );
-    expect(link).toHaveAttribute("target", "_blank");
-    // The honest limit stays visible: digit contracts are Deriv-only signals.
+    // No external product link — the panel stays inside the app.
+    expect(screen.queryByTestId("quantora-link")).toBeNull();
+    expect(
+      screen.queryByText(/External product/i),
+    ).toBeNull();
+    // The honest limit stays visible: digit contracts are signals for every
+    // broker and are never auto-routed.
     expect(
       screen.getByText(/Digit contracts \(Even\/Odd, Over\/Under,/),
     ).toBeInTheDocument();
+    expect(screen.getByText(/Every broker gets the/)).toBeInTheDocument();
   });
 
   it("shows the volume-scaled stake chip and never exceeds the configured amount", () => {

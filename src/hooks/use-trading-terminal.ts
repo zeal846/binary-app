@@ -34,6 +34,7 @@ import type {
   Mode,
   SignalLogEntry,
 } from "@/hooks/terminal-types";
+import { LIVE_QUOTE_STALE_MS } from "@/lib/market";
 import { SimulatedMarket } from "@/lib/market";
 import type { LiveFeed, MarketFeed } from "@/lib/market";
 import {
@@ -450,6 +451,7 @@ export function useTradingTerminal() {
   const lastCycleRecordRef = useRef(0);
   const lastGuardAlertRef = useRef(0); // throttle payout-guard alerts
   const lastGuardPersistRef = useRef(0); // throttle guard-log persistence
+  const lastStaleAlertRef = useRef(0); // throttle stale-quote alerts
 
   // --- Subsystems ----------------------------------------------------------
   const settings = useTerminalSettings({
@@ -1212,12 +1214,14 @@ export function useTradingTerminal() {
       ),
     );
     // Quantora reads — the app's own Rise/Fall + digit-contract board for the
-    // same candle window the machine trades.
+    // same candle window the machine trades. A live quote that stopped
+    // updating turns every read into a HOLD instead of a frozen price.
     setQuantoraState(
       quantoraSignals(
         m.history,
         pairRef.current ?? TRADE_PAIR,
         timeframeRef.current.seconds,
+        m.quoteAgeMs?.(),
       ),
     );
     // All agents fire on the SAME candle window, then the neural network
@@ -1674,6 +1678,20 @@ export function useTradingTerminal() {
       const m = marketRef.current;
       const tf = timeframeRef.current;
       const pair = pairRef.current ?? TRADE_PAIR;
+      // Stale-quote guard — a live quote that stopped updating freezes the
+      // candles. Never resolve a resting limit, read the board or place a
+      // ticket on a frozen price.
+      const quoteAge = m?.quoteAgeMs?.();
+      if (quoteAge != null && quoteAge > LIVE_QUOTE_STALE_MS) {
+        const nowT = Date.now();
+        if (nowT - lastStaleAlertRef.current >= 30_000) {
+          lastStaleAlertRef.current = nowT;
+          toast.warning(
+            `Stale quote — the live price is ${Math.round(quoteAge / 1000)}s old. Entries are held until the feed updates.`,
+          );
+        }
+        return;
+      }
       let pending = pendingPullbackRef.current;
       // The resting order survives only while the switch is ON, on the same
       // pair and timeframe, and before its expiry. Turning the pullback entry
@@ -1689,6 +1707,15 @@ export function useTradingTerminal() {
           now: Date.now(),
         })
       ) {
+        pending = null;
+      }
+      // With Quantora in charge the app's own read is the entry source, so a
+      // limit the 17-agent board armed before the switch does not survive it.
+      // Drop it HERE, before the touch test: otherwise a board side could hold
+      // the cycle on a retrace that no longer has anything to do with the read.
+      if (pending && quantoraAutoRef.current) {
+        pendingPullbackRef.current = null;
+        setPullbackState(null);
         pending = null;
       }
       if (pending) {
@@ -1738,17 +1765,12 @@ export function useTradingTerminal() {
       // OFF leaves the 17-agent board (or its resting pullback) in charge.
       if (quantoraAutoRef.current) {
         const q = quantoraAutoSignal(
-          quantoraSignals(m?.history ?? [], pair, tf.seconds),
+          quantoraSignals(m?.history ?? [], pair, tf.seconds, quoteAge),
         );
-        const qBar = confidenceGuideEnabledRef.current
-          ? effectiveTradeGate(thresholdRef.current)
-          : 50;
-        if (!q || q.direction == null || q.confidence < qBar) return;
-        if (pending) {
-          pendingPullbackRef.current = null;
-          setPullbackState(null);
-          pending = null;
-        }
+        // The shared trade gate below applies the operator's bar to this
+        // confidence, so the engine and the gate can never drift apart — a
+        // Quantora read is admitted by exactly the rule the board is.
+        if (!q || q.direction == null) return;
         sig = {
           direction: q.direction,
           consensus: q.confidence,
@@ -1797,8 +1819,11 @@ export function useTradingTerminal() {
           const topConfidence = directional.length > 0
             ? Math.max(...directional.map((a) => a.confidence))
             : 0;
-          // If the top agent's confidence is high enough (≥75), it clears both gates
-          if (topConfidence >= 75) {
+          // If the top agent's confidence is high enough (≥75), it clears both
+          // gates — but only while the board supplies the entry. A Quantora
+          // entry is not the board's call, so the board's strongest vote must
+          // not waive the operator's loss-streak breaker for it.
+          if (!quantoraAutoRef.current && topConfidence >= 75) {
             // Top agent clears the booster gate — proceed to trade
           } else {
             const breaker = breakerGateCheck(ctx.breaker, sig.consensus);
@@ -2200,6 +2225,15 @@ export function useTradingTerminal() {
       const feedGate = feedGateErrorFor(acc);
       if (feedGate) {
         toast.error(feedGate);
+        return;
+      }
+      // Stale-quote guard — a live price that stopped updating is not a real
+      // entry price, so a manual click is held until the feed recovers.
+      const staleAge = marketRef.current?.quoteAgeMs?.();
+      if (staleAge != null && staleAge > LIVE_QUOTE_STALE_MS) {
+        toast.error(
+          `Stale quote — the live price is ${Math.round(staleAge / 1000)}s old. ${direction} held until the feed updates.`,
+        );
         return;
       }
       if (placingRef.current) return;
