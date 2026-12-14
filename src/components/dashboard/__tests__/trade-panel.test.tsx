@@ -3,7 +3,10 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { TradePanel } from "@/components/dashboard/TradePanel";
+import { TIMEFRAMES, TRADE_PAIR } from "@/convex/lib/constants";
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
+import { LIVE_QUOTE_STALE_MS, SimulatedMarket } from "@/lib/market";
+import { QUANTORA_BREAK_EVEN_SHARE, quantoraSignals } from "@/lib/quantora";
 
 // TradePanel embeds the trade-through panel, which reads the persisted route
 // list. This suite renders without a Convex client, so stub the client
@@ -359,5 +362,64 @@ describe("TradePanel manual trade entry", () => {
     // … and the switch is wired to the terminal's persisted toggle.
     fireEvent.click(screen.getByTestId("quantora-auto-switch"));
     expect(toggleQuantoraAuto).toHaveBeenCalledTimes(1);
+  });
+
+  it("holds every read on a stale quote and quotes the live-quote limit", () => {
+    // Real engine on real seeded candles: a quote older than the limit must
+    // come back as four HOLDs, not a guessed side.
+    const market = new SimulatedMarket(
+      7,
+      TIMEFRAMES[TIMEFRAMES.length - 1].id,
+      TRADE_PAIR,
+    );
+    market.seedHistory(160);
+    const stale = quantoraSignals(
+      market.history,
+      TRADE_PAIR,
+      60,
+      LIVE_QUOTE_STALE_MS + 2_000,
+    );
+    expect(stale).toHaveLength(4);
+    for (const s of stale) expect(s.side).toBe("HOLD");
+
+    render(
+      <TradePanel
+        t={stubTerminal({
+          broker: "pocketoption",
+          quantora: stale,
+          quantoraAutoEnabled: true,
+        })}
+      />,
+    );
+
+    // Every row shows the stale reason, so no row reads a stale price.
+    for (const id of ["RISE_FALL", "EVEN_ODD", "OVER_UNDER", "MATCH_DIFFER"]) {
+      expect(screen.getByTestId(`quantora-signal-${id}`)).toHaveTextContent(/stale/);
+    }
+    // The sentence quotes the same figure the engine gates on, not a copy.
+    const seconds = LIVE_QUOTE_STALE_MS / 1000;
+    const copy = (screen.getByTestId("quantora-panel").textContent ?? "").replace(
+      /\s+/g,
+      " ",
+    );
+    expect(copy).toContain(`A read older than ${seconds} s on a live feed holds`);
+  });
+
+  it("quotes the break-even bar from the engine constant", () => {
+    // The auto line names the same bar the engine compares against, so a
+    // constant change can never leave the panel saying the wrong number.
+    render(
+      <TradePanel
+        t={stubTerminal({ broker: "pocketoption", quantoraAutoEnabled: true })}
+      />,
+    );
+    const pct = Math.round(QUANTORA_BREAK_EVEN_SHARE * 1000) / 10;
+    const copy = (screen.getByTestId("quantora-panel").textContent ?? "").replace(
+      /\s+/g,
+      " ",
+    );
+    expect(copy).toContain(
+      `only a setup measured above the ${pct}% break-even bar`,
+    );
   });
 });
