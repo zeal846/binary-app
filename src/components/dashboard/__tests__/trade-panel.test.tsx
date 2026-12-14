@@ -344,6 +344,18 @@ describe("TradePanel manual trade entry", () => {
       expect(screen.getByTestId(`quantora-signal-${id}`)).toBeInTheDocument();
     }
     expect(screen.getByTestId("quantora-signal-RISE_FALL")).toHaveTextContent("RISE");
+    // A real read names its ticket. The Rise/Fall read is the routable one…
+    expect(screen.getByTestId("quantora-signal-RISE_FALL")).toHaveTextContent(
+      /auto-routable ticket/,
+    );
+    // …and a HOLD row carries no ticket line at all, neither routable nor the
+    // digit signal note, because the engine offers no ticket on a hold.
+    for (const id of ["OVER_UNDER", "MATCH_DIFFER"]) {
+      const holdRow = screen.getByTestId(`quantora-signal-${id}`);
+      expect(holdRow).toHaveTextContent("HOLD");
+      expect(holdRow).not.toHaveTextContent(/auto-routable ticket/);
+      expect(holdRow).not.toHaveTextContent(/signal only/);
+    }
     // … and the switch is wired to the terminal's persisted toggle.
     fireEvent.click(screen.getByTestId("quantora-auto-switch"));
     expect(toggleQuantoraAuto).toHaveBeenCalledTimes(1);
