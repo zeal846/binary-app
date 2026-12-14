@@ -8,6 +8,9 @@ import { PoweredByShcs } from "@/components/PoweredByShcs";
 import { AccountStrip } from "@/components/dashboard/AccountStrip";
 import { ChartCard } from "@/components/dashboard/ChartCard";
 import { BullBearClockCard } from "@/components/dashboard/BullBearClockCard";
+import { NeuralArchPanel } from "@/components/dashboard/NeuralArchPanel";
+import { AiAgentConsensusPanel } from "@/components/dashboard/AiAgentConsensusPanel";
+import { TelegramVerdictPanel } from "@/components/dashboard/TelegramVerdictPanel";
 import { AgentsCard, ConsensusCard } from "@/components/dashboard/ConsensusCards";
 import { MarketSessionsCard, NewsFilterCard } from "@/components/dashboard/MarketInfoCards";
 import { MyAccessPanel } from "@/components/dashboard/MyAccessPanel";
@@ -106,6 +109,15 @@ export default function Dashboard() {
           </div>
           <div className="order-4 min-w-0 lg:order-none">
             <AgentsCard t={t} />
+          </div>
+          <div className="order-4 min-w-0 lg:order-none">
+            <NeuralArchPanel t={t} />
+          </div>
+          <div className="order-4 min-w-0 lg:order-none">
+            <AiAgentConsensusPanel t={t} />
+          </div>
+          <div className="order-4 min-w-0 lg:order-none">
+            <TelegramVerdictPanel t={t} />
           </div>
           <div className="order-7 min-w-0 lg:order-none">
             <SignalLogCard t={t} />
