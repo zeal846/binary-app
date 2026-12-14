@@ -343,6 +343,36 @@ export function runNeuralNetworkBot(ctx: BotExecutionContext): BotResult {
 
 export const AI_AGENT_BOT_ID: BotId = "AI_AGENT";
 
+/**
+ * Which bot a settled trade belongs to. Exactly ONE bot owns a trade, so the
+ * three bot cards never count the same trade twice: an explicit botSource stamp
+ * wins, then the vote board (a TELEGRAM_NLP vote, the NEURAL_NETWORK agent),
+ * then the machine's own ensemble entries (AI_AGENT).
+ *
+ * A trade placed by the Quantora engine returns null: the three bot cards did
+ * not place it, so counting it in the AI_AGENT card's realized win rate would
+ * credit the wrong engine.
+ */
+export function settledTradeOwner(trade: {
+  botSource?: string;
+  agents?: readonly { name: string }[];
+}): BotId | null {
+  const source = trade.botSource;
+  if (source === "QUANTORA") return null;
+  if (
+    source === "TELEGRAM_NLP" ||
+    source === "NEURAL_NETWORK" ||
+    source === "AI_AGENT"
+  ) {
+    return source;
+  }
+  const names = trade.agents?.map((a) => a.name) ?? [];
+  if (names.includes("QUANTORA")) return null;
+  if (names.includes("TELEGRAM_NLP")) return "TELEGRAM_NLP";
+  if (names.includes("NEURAL_NETWORK")) return "NEURAL_NETWORK";
+  return "AI_AGENT";
+}
+
 export type AiAgentScanMode = "dissemble" | "ensemble";
 
 export interface AiAgentBotExecutionContext extends BotExecutionContext {
@@ -362,7 +392,8 @@ export interface AiAgentBotExecutionContext extends BotExecutionContext {
  * ENSEMBLE:
  *   All agents vote simultaneously. A direction is allowed when ≥2 of its
  *   votes individually clear the trade gate AND that side's gate-clearing
- *   weight is ≥1.5× the opposing side's.
+ *   weight is ≥2× the opposing side's (the SAME rule the signal engine's
+ *   ensemble uses — 1.5× here let the bot call sides the engine would hold).
  *
  * FALSE-POSITIVE prevention:
  *   - Market regime filter (ADX ≥ 18 required)
@@ -447,9 +478,9 @@ export function runAiAgentBot(ctx: AiAgentBotExecutionContext): BotResult {
   if (scanMode === "ensemble") {
     // ENSEMBLE mode
     if (tradeGate.enabled) {
-      // Gate ON: ≥2 gate-clearing votes + 1.5× weight advantage
-      const buyAllowed = gateClearsBuy >= 2 && gateBuyW > 1.5 * gateSellW;
-      const sellAllowed = gateClearsSell >= 2 && gateSellW > 1.5 * gateBuyW;
+      // Gate ON: ≥2 gate-clearing votes + 2× weight advantage (engine rule)
+      const buyAllowed = gateClearsBuy >= 2 && gateBuyW > 2 * gateSellW;
+      const sellAllowed = gateClearsSell >= 2 && gateSellW > 2 * gateBuyW;
 
       if (buyAllowed && gateBuyW >= gateSellW) {
         const conf = capConfidence(Math.round((gateBuyW / (gateBuyW + gateSellW || 1)) * 100));

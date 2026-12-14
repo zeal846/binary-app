@@ -16,8 +16,9 @@ const flush = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 function setup(overrides: Partial<HookProps> = {}) {
   const persist = vi.fn();
-  const liveGold = vi.fn(
-    async () => ({ ok: true, price: 2400.5, source: "yahoo" }) as const,
+  const livePrice = vi.fn(
+    async (_pair: string) =>
+      ({ ok: true, price: 2400.5, source: "yahoo" }) as const,
   );
   const refs = {
     marketRef: { current: null as MarketFeed | null },
@@ -35,15 +36,16 @@ function setup(overrides: Partial<HookProps> = {}) {
     // selected broker's demo ledger is synchronously matched.
     demoSynced: false,
     timeframeId: "1m",
+    pair: "Gold OTC",
     persist,
-    liveGold,
+    livePrice,
     ...refs,
     ...overrides,
   };
   const hook = renderHook((p: HookProps) => useMarketFeed(p), {
     initialProps: props,
   });
-  return { ...hook, persist, liveGold, refs, props };
+  return { ...hook, persist, livePrice, refs, props };
 }
 
 describe("useMarketFeed", () => {
@@ -57,7 +59,7 @@ describe("useMarketFeed", () => {
   });
 
   it("switching to live persists, toasts, builds the LiveFeed and polls the price", async () => {
-    const { result, persist, liveGold, refs } = setup();
+    const { result, persist, livePrice, refs } = setup();
     await act(async () => {
       result.current.setFeedMode("live");
       await flush();
@@ -69,7 +71,9 @@ describe("useMarketFeed", () => {
     expect(refs.liveFeedRef.current).toBeInstanceOf(LiveFeed);
     expect(refs.marketRef.current).toBe(refs.liveFeedRef.current);
     expect(result.current.feedMode).toBe("live");
-    expect(liveGold).toHaveBeenCalledTimes(1);
+    // The poll quotes the ACTIVE pair — not a gold price for every pair.
+    expect(livePrice).toHaveBeenCalledWith("Gold OTC");
+    expect(livePrice).toHaveBeenCalledTimes(1);
     expect(result.current.liveFeedStatus?.ok).toBe(true);
     expect(result.current.liveFeedStatus?.price).toBe(2400.5);
     expect(result.current.liveFeedStatus?.source).toBe("yahoo");
@@ -78,12 +82,12 @@ describe("useMarketFeed", () => {
   });
 
   it("throttles a second rapid live poll within the 1200ms window", async () => {
-    const { result, liveGold } = setup();
+    const { result, livePrice } = setup();
     await act(async () => {
       result.current.setFeedMode("live");
       await flush();
     });
-    expect(liveGold).toHaveBeenCalledTimes(1);
+    expect(livePrice).toHaveBeenCalledTimes(1);
     await act(async () => {
       result.current.setFeedMode("simulated");
       await flush();
@@ -93,7 +97,7 @@ describe("useMarketFeed", () => {
       await flush();
     });
     // The second live entry reuses the existing feed and the poll is throttled.
-    expect(liveGold).toHaveBeenCalledTimes(1);
+    expect(livePrice).toHaveBeenCalledTimes(1);
   });
 
   it("re-engages the SimulatedMarket when toggling back, keeping the candle window", async () => {
@@ -151,7 +155,7 @@ describe("useMarketFeed", () => {
   });
 
   it("streams the real gold feed in demo mode exactly like live mode", async () => {
-    const { result, persist, liveGold, refs } = setup();
+    const { result, persist, livePrice, refs } = setup();
     await act(async () => {
       result.current.setFeedMode("demo");
       await flush();
@@ -163,20 +167,38 @@ describe("useMarketFeed", () => {
     expect(refs.liveFeedRef.current).toBeInstanceOf(LiveFeed);
     expect(refs.marketRef.current).toBe(refs.liveFeedRef.current);
     expect(result.current.feedMode).toBe("demo");
-    expect(liveGold).toHaveBeenCalledTimes(1);
+    expect(livePrice).toHaveBeenCalledTimes(1);
     expect(result.current.liveFeedStatus?.ok).toBe(true);
     expect(result.current.liveFeedStatus?.price).toBe(2400.5);
   });
 
   it("records the error state when the live poll fails", async () => {
-    const liveGold = vi.fn().mockRejectedValue(new Error("network down"));
-    const { result } = setup({ liveGold });
+    const livePrice = vi.fn().mockRejectedValue(new Error("network down"));
+    const { result } = setup({ livePrice });
     await act(async () => {
       result.current.setFeedMode("live");
       await flush();
     });
     expect(result.current.liveFeedStatus?.ok).toBe(false);
     expect(result.current.liveFeedStatus?.error).toBe("network down");
+  });
+
+  it("quotes an FX pair with its own decimals and symbol hand-off", async () => {
+    const livePrice = vi.fn(
+      async (_pair: string) =>
+        ({ ok: true, price: 1.08502, source: "yahoo", pair: "EUR/USD OTC" }) as const,
+    );
+    const { result, refs } = setup({ pair: "EUR/USD OTC", livePrice });
+    await act(async () => {
+      result.current.setFeedMode("live");
+      await flush();
+    });
+    // The feed asks for the FX pair …
+    expect(livePrice).toHaveBeenCalledWith("EUR/USD OTC");
+    // … and keeps the 5-decimal quote instead of rounding it to 1.09.
+    expect(refs.liveFeedRef.current?.price).toBe(1.08502);
+    expect(result.current.liveFeedStatus?.pair).toBe("EUR/USD OTC");
+    expect(result.current.liveFeedStatus?.price).toBe(1.08502);
   });
 
   it("no-ops setFeedMode when the mode is already active", async () => {

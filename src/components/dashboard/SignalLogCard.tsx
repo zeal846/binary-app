@@ -195,6 +195,15 @@ export function SignalLogCard({ t }: { t: TradingTerminal }) {
                             vol {g.volatility?.toFixed(2) ?? "—"}× above guard
                           </span>
                         </>
+                      ) : g.reason === "band" ? (
+                        <>
+                          <span className="text-[9px] font-bold uppercase tracking-wider text-amber-400/80">
+                            Held by band guard
+                          </span>
+                          <span className="font-mono text-[9px] font-bold tabular-nums text-amber-400/90">
+                            normal candle under 3× the spread
+                          </span>
+                        </>
                       ) : (
                         <>
                           <span className="text-[9px] font-bold uppercase tracking-wider text-amber-400/80">

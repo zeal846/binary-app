@@ -69,10 +69,22 @@ import {
 import type { BoosterBand } from "@/lib/booster";
 import type { BoosterContext } from "@/lib/booster";
 import {
+  PULLBACK_WAIT_CANDLES,
+  bandGuardCheck,
+  pullbackArmed,
+  pullbackLevel,
+  pullbackStillWanted,
+  pullbackTouched,
+} from "@/lib/entry-guard";
+import type { BandGuard } from "@/lib/entry-guard";
+import { quantoraAutoSignal, quantoraSignals } from "@/lib/quantora";
+import type { QuantoraSignal } from "@/lib/quantora";
+import {
   runTelegramNlpBot,
   runNeuralNetworkBot,
   runAiAgentBot,
   gateBotWithClock,
+  settledTradeOwner,
   TELEGRAM_CHANNELS,
 } from "@/lib/bots";
 import type { BotId, BotResult, BotTradeGate, BotWinRateConfig, AiAgentScanMode } from "@/lib/bots";
@@ -120,6 +132,24 @@ export type {
  * use-market-feed; this hook owns the refs they share and wires everything to
  * the engine loop and the UI.
  */
+type PendingPullback = {
+  side: Direction;
+  level: number;
+  signal: Signal;
+  pair: string;
+  timeframeId: TimeframeId;
+  /** Time of the trigger candle — only later candles can touch the limit. */
+  triggerTime: number;
+  expiresAt: number;
+};
+
+/** What the trade panel shows about a resting pullback limit. */
+export type PullbackState = {
+  side: Direction;
+  level: number;
+  expiresAt: number;
+};
+
 export function useTradingTerminal() {
   const { user } = useAuth();
 
@@ -150,7 +180,7 @@ export function useTradingTerminal() {
   const recordCycle = useMutation(api.cycles.record);
   const recordGuardEvent = useMutation(api.guardEvents.record);
   const liveEnsemble = useAction(api.agents.liveEnsemble);
-  const liveGold = useAction(api.marketFeed.liveGold);
+  const livePriceQuote = useAction(api.marketFeed.liveFeed);
   // InstaForex EA Bridge — forwards pending broker actions to the external
   // bridge server (TCP → MQL5 Expert Advisor → MT4/5 terminal). Only invoked
   // when the selected broker is instaforex and autoRoute is ON.
@@ -229,35 +259,30 @@ export function useTradingTerminal() {
     NEURAL_NETWORK: null,
     AI_AGENT: null,
   });
-  // Per-bot settled trades (from the global trades list, filtered by bot).
-  // We check the agents array on each trade to attribute it to a bot.
+  // Per-bot settled trades. Each settled trade belongs to EXACTLY ONE bot, so
+  // the three cards never count the same trade twice (the old AI_AGENT
+  // fallback claimed every trade, which also inflated its sample). Order:
+  // explicit botSource stamp, then the vote board (TELEGRAM_NLP / the
+  // NEURAL_NETWORK agent), then the machine's own ensemble entries (AI_AGENT).
   const botSettledTrades = useMemo(() => {
     const settled = trades.filter(
       (tr) => tr.status !== "open" && tr.status !== "void",
     );
-    const matchBot = (tr: typeof trades[number], name: string): boolean => {
-      const ext = tr as unknown as Record<string, unknown>;
-      // Check the agents array for the bot name
-      const agents = ext.agents as { name: string }[] | undefined;
-      if (Array.isArray(agents) && agents.some((a) => a.name === name)) return true;
-      // Check botSource field (may be set by future trade placement)
-      if (ext.botSource === name) return true;
-      // Fallback: TELEGRAM_NLP trades have telegram direction, NEURAL_NETWORK trades
-      // have the neural_network agent, AI_AGENT trades are the main ensemble
-      if (name === "AI_AGENT") return true; // default attribution
-      return false;
+    const owned: Record<BotId, { won: boolean }[]> = {
+      TELEGRAM_NLP: [],
+      NEURAL_NETWORK: [],
+      AI_AGENT: [],
     };
-    return {
-      TELEGRAM_NLP: settled
-        .filter((tr) => matchBot(tr, "TELEGRAM_NLP"))
-        .map((tr) => ({ won: (tr as unknown as Record<string, unknown>).result as number > 0 })),
-      NEURAL_NETWORK: settled
-        .filter((tr) => matchBot(tr, "NEURAL_NETWORK"))
-        .map((tr) => ({ won: (tr as unknown as Record<string, unknown>).result as number > 0 })),
-      AI_AGENT: settled
-        .filter((tr) => matchBot(tr, "AI_AGENT"))
-        .map((tr) => ({ won: (tr as unknown as Record<string, unknown>).result as number > 0 })),
-    };
+    for (const tr of settled) {
+      const ext = tr as unknown as {
+        botSource?: string;
+        agents?: { name: string }[];
+      };
+      const owner = settledTradeOwner(ext);
+      // Quantora trades belong to no board bot card (owner null).
+      if (owner) owned[owner].push({ won: tr.result > 0 });
+    }
+    return owned;
   }, [trades]);
 
   const [now, setNow] = useState(() => Date.now());
@@ -396,9 +421,21 @@ export function useTradingTerminal() {
     confidence: number;
   } | null>(null);
   const placingRef = useRef(false);
+  // Resting pullback limit — armed for 60-300 s expiries and filled only when
+  // price returns 0.5x the trigger candle's range within 5 candles.
+  const pendingPullbackRef = useRef<PendingPullback | null>(null);
+  // Pullback display state — the ref stays the execution source of truth, this
+  // mirrors it so the trade panel can show the resting limit or that entry is off.
+  const [pullbackState, setPullbackState] = useState<PullbackState | null>(null);
+  // Band guard live read — median candle range vs 3x the pair spread.
+  const [bandGuardState, setBandGuardState] = useState<BandGuard | null>(null);
+  // Quantora live reads — all four contract families for the active pair and
+  // expiry, recomputed from the same candles the machine trades.
+  const [quantoraState, setQuantoraState] = useState<QuantoraSignal[]>([]);
   // Auto-route executions — every placed trade is routed to the broker ticket
   // ledger automatically (operator only confirms in the cabinet).
   const autoRouteRef = useRef<boolean>(DEFAULT_SETTINGS.autoRoute);
+  const pullbackEntryRef = useRef<boolean>(DEFAULT_SETTINGS.pullbackEntryEnabled);
   const initRef = useRef(false);
   const nextCycleRef = useRef<number>(0);
   const liveEnabledRef = useRef(false);
@@ -452,6 +489,13 @@ export function useTradingTerminal() {
     setSpikeVolThreshold,
     toggleSpikeGuard,
     changeSpikeVolThreshold,
+    pullbackEntryEnabled,
+    setPullbackEntryEnabled,
+    togglePullbackEntry,
+    quantoraAutoEnabled,
+    setQuantoraAutoEnabled,
+    toggleQuantoraAuto,
+    quantoraAutoRef,
     reminderDelayMinutes,
     reminderDelayByBroker,
     setReminderDelayMinutes,
@@ -511,6 +555,13 @@ export function useTradingTerminal() {
   // The selected broker's demo ledger is synchronously matched when its row
   // is connected and carries a syncedAt stamp — the seam that lets a broker
   // connect flip the SIMULATED feed to the real-time DEMO feed automatically.
+  // Stable wrapper around the Convex action: the market-feed poller keys its
+  // 2 s interval on this identity, so a fresh arrow every render would reset
+  // the timer before it ever fired.
+  const livePrice = useCallback(
+    (p: string) => livePriceQuote({ pair: p }),
+    [livePriceQuote],
+  );
   const demoSynced = accounts.some(
     (a) =>
       a.broker === broker &&
@@ -523,8 +574,9 @@ export function useTradingTerminal() {
     connections,
     demoSynced,
     timeframeId,
+    pair: pairState,
     persist,
-    liveGold,
+    livePrice,
     marketRef,
     liveFeedRef,
     feedLastPollRef,
@@ -538,7 +590,7 @@ export function useTradingTerminal() {
     setFeedMode,
     setFeedModeState,
     liveFeedStatus,
-    pollLiveGold,
+    pollLivePrice,
   } = feed;
 
   // --- Derived -------------------------------------------------------------
@@ -827,6 +879,15 @@ export function useTradingTerminal() {
   useEffect(() => {
     ordersTodayRef.current = ordersToday;
   }, [ordersToday]);
+  useEffect(() => {
+    pullbackEntryRef.current = pullbackEntryEnabled;
+  }, [pullbackEntryEnabled]);
+
+  // A stopped machine drops any resting pullback order. The panel hides the
+  // mirror through `running` in the returned object (no setState in an effect).
+  useEffect(() => {
+    if (!running) pendingPullbackRef.current = null;
+  }, [running]);
 
   // --- Boot: connect default broker, sync settings --------------------------
   useEffect(() => {
@@ -1008,6 +1069,12 @@ export function useTradingTerminal() {
     if (typeof settingsDoc.autoRoute === "boolean") {
       setAutoRoute(settingsDoc.autoRoute);
     }
+    if (typeof settingsDoc.pullbackEntryEnabled === "boolean") {
+      setPullbackEntryEnabled(settingsDoc.pullbackEntryEnabled);
+    }
+    if (typeof settingsDoc.quantoraAutoEnabled === "boolean") {
+      setQuantoraAutoEnabled(settingsDoc.quantoraAutoEnabled);
+    }
     // Hydrate per-broker reminder-delay memory.
     const clampedReminderByBroker: Record<string, number> = {};
     if (
@@ -1045,6 +1112,7 @@ export function useTradingTerminal() {
     settingsDoc,
     setAlertsEnabled,
     setConfidenceGate,
+    setQuantoraAutoEnabled,
     setDailyOrderLimit,
     setDailyStop,
     setDailyTarget,
@@ -1054,6 +1122,7 @@ export function useTradingTerminal() {
     setReminderDelayByBroker,
     setReminderDelayMinutes,
     setAutoRoute,
+    setPullbackEntryEnabled,
     setRiskAmount,
     setRunning,
     setSessionStartAt,
@@ -1076,10 +1145,13 @@ export function useTradingTerminal() {
   /* eslint-enable react-hooks/set-state-in-effect */
 
   const pushLog = useCallback((sig: Signal, source: "heuristic" | "live") => {
+    // The bar is clamped to the scale ceiling (effectiveTradeGate) — the same
+    // admission rule the engine used, so a 98/99 setting marks a cleared read
+    // as passed instead of failing it on the raw number.
+    const gateBar = effectiveTradeGate(thresholdRef.current);
     const passed =
       sig.direction !== "HOLD" &&
-      (!confidenceGuideEnabledRef.current ||
-        sig.consensus >= thresholdRef.current);
+      (!confidenceGuideEnabledRef.current || sig.consensus >= gateBar);
     // The gate uses the SAME volatility-adaptive cap as the engine, so a
     // log row marked as held matches what the machine actually did.
     const vol = volatilityRatioOf(marketRef.current?.history ?? []);
@@ -1089,7 +1161,7 @@ export function useTradingTerminal() {
       source,
       direction: sig.direction,
       consensus: sig.consensus,
-      threshold: thresholdRef.current,
+      threshold: gateBar,
       passed,
       // The dissent guard can hold even a gate-cleared setup — surface that
       // so split boards are visible in the log, not just the consensus card.
@@ -1129,6 +1201,25 @@ export function useTradingTerminal() {
   const recompute = useCallback(() => {
     const m = marketRef.current;
     if (!m || m.history.length < 30) return;
+    // Band guard live read — median range of the last 60 candles against 3x
+    // the active pair's spread. Mirrored to the trade panel so a held entry
+    // shows the numbers that held it.
+    setBandGuardState(
+      bandGuardCheck(
+        m.history,
+        pairRef.current ?? TRADE_PAIR,
+        timeframeRef.current.seconds,
+      ),
+    );
+    // Quantora reads — the app's own Rise/Fall + digit-contract board for the
+    // same candle window the machine trades.
+    setQuantoraState(
+      quantoraSignals(
+        m.history,
+        pairRef.current ?? TRADE_PAIR,
+        timeframeRef.current.seconds,
+      ),
+    );
     // All agents fire on the SAME candle window, then the neural network
     // intelligence arbitrates the board under the current scan mode + trade
     // gate — and as the SECOND option, nlpShapeSignal's NN meta-read confirms
@@ -1397,11 +1488,17 @@ export function useTradingTerminal() {
       if (liveEnabledRef.current) void refreshLiveBrain();
       return;
     }
+    // A pair or timeframe change starts a fresh market for THIS pair: the
+    // previous pair's candles must not feed the engine, the chart or the band
+    // guard's spread comparison.
     const market = new SimulatedMarket(
       Math.floor(Math.random() * 1e9),
       timeframeId,
+      pairState,
     );
     marketRef.current = market;
+    pendingPullbackRef.current = null;
+    setPullbackState(null);
     setCandles(market.seedHistory(64));
     const next = Date.now() + demoSettleDelayMs(timeframe.seconds);
     nextCycleRef.current = next;
@@ -1410,7 +1507,7 @@ export function useTradingTerminal() {
     // Ask the live brain for a fresh read when the market window changes.
     if (liveEnabledRef.current) void refreshLiveBrain();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [timeframeId]);
+  }, [timeframeId, pairState]);
 
   // Live brain refresh cadence — throttled so token usage stays bounded.
   useEffect(() => {
@@ -1502,7 +1599,7 @@ export function useTradingTerminal() {
     // the guard-events vault (throttled to once per 30s), tagged with WHY the
     // machine held (payout guard vs dissent guard) plus the board dissent.
     const recordHold = (
-      reason: "payout" | "dissent" | "spike" | "booster",
+      reason: "payout" | "dissent" | "spike" | "booster" | "band",
       sig: Signal,
       payout: number,
       minPayout: number,
@@ -1571,18 +1668,113 @@ export function useTradingTerminal() {
       ) {
         return;
       }
-      const sig = signalRef.current;
+      // A resting pullback limit is a live order: resolve it before this
+      // cycle's fresh read, because the fresh read can be HOLD while the
+      // order still waits for price to come back.
+      const m = marketRef.current;
+      const tf = timeframeRef.current;
+      const pair = pairRef.current ?? TRADE_PAIR;
+      let pending = pendingPullbackRef.current;
+      // The resting order survives only while the switch is ON, on the same
+      // pair and timeframe, and before its expiry. Turning the pullback entry
+      // OFF drops a limit it already armed — the operator expects no waiting
+      // entry after the switch.
+      if (
+        pending &&
+        !pullbackStillWanted({
+          enabled: pullbackEntryRef.current,
+          samePair: pending.pair === pair,
+          sameTimeframe: pending.timeframeId === tf.id,
+          expiresAt: pending.expiresAt,
+          now: Date.now(),
+        })
+      ) {
+        pending = null;
+      }
+      if (pending) {
+        const lastCandle = m?.history[m.history.length - 1];
+        const touched =
+          lastCandle != null &&
+          lastCandle.time > pending.triggerTime &&
+          pullbackTouched(pending.level, pending.side, lastCandle);
+        // Not back at the limit yet — keep waiting, place nothing else.
+        if (!touched) return;
+      }
+      pendingPullbackRef.current = pending;
+      setPullbackState((prev) => {
+        if (!pending) return prev === null ? prev : null;
+        if (
+          prev &&
+          prev.side === pending.side &&
+          prev.level === pending.level &&
+          prev.expiresAt === pending.expiresAt
+        ) {
+          return prev;
+        }
+        return {
+          side: pending.side,
+          level: pending.level,
+          expiresAt: pending.expiresAt,
+        };
+      });
+      const fresh = signalRef.current;
+      // A resting entry dies when the fresh verdict turns against it.
+      if (
+        pending &&
+        fresh &&
+        fresh.direction !== "HOLD" &&
+        fresh.direction !== pending.side
+      ) {
+        pendingPullbackRef.current = null;
+        setPullbackState(null);
+        return;
+      }
+      // The resting order keeps the read that armed it; otherwise the fresh
+      // read is used. Every gate below runs the same way for both paths.
+      let sig = pending ? pending.signal : fresh;
+      // Entry source. With Quantora auto-trade ON, the app's own Rise/Fall
+      // engine is the source: it may enter only a read that clears the same
+      // trade gate, and a resting board limit does not survive the switch.
+      // OFF leaves the 17-agent board (or its resting pullback) in charge.
+      if (quantoraAutoRef.current) {
+        const q = quantoraAutoSignal(
+          quantoraSignals(m?.history ?? [], pair, tf.seconds),
+        );
+        const qBar = confidenceGuideEnabledRef.current
+          ? effectiveTradeGate(thresholdRef.current)
+          : 50;
+        if (!q || q.direction == null || q.confidence < qBar) return;
+        if (pending) {
+          pendingPullbackRef.current = null;
+          setPullbackState(null);
+          pending = null;
+        }
+        sig = {
+          direction: q.direction,
+          consensus: q.confidence,
+          dissent: 0,
+          agents: [
+            { name: "QUANTORA", vote: q.direction, confidence: q.confidence },
+          ],
+        };
+      }
       if (!sig || sig.direction === "HOLD") return;
       // Standby gate: the machine holds until the neural network's verdict
       // (NN second option + NLP-calibrated consensus, floored at 70) clears
       // the trade gate. When the confidence guide is OFF, the gate is
-      // bypassed — any consensus is accepted.
-      if (confidenceGuideEnabledRef.current && sig.consensus < thresholdRef.current) return;
+      // bypassed — any consensus is accepted. The bar is clamped to the scale
+      // ceiling (effectiveTradeGate), the same rule the engine applied, so
+      // settings of 98/99 stay reachable.
+      if (
+        confidenceGuideEnabledRef.current &&
+        sig.consensus < effectiveTradeGate(thresholdRef.current)
+      ) {
+        return;
+      }
       // Realized context for the adaptive gates below (booster, dissent,
       // spike, payout): the offered payout for the active timeframe/pair and
       // the live volatility ratio. Declared BEFORE every gate that logs a
       // hold so no recorder can touch them before initialization.
-      const tf = timeframeRef.current;
       const payout = payoutForTimeframeIndex(
         Math.max(0, TIMEFRAMES.findIndex((t) => t.id === tf.id)),
         pairRef.current,
@@ -1640,6 +1832,16 @@ export function useTradingTerminal() {
       // settle before risking a trade. Logged + persisted as a guard hold.
       if (spikeGuardRef.current && vol > spikeVolThresholdRef.current) {
         recordHold("spike", sig, payout, minPayoutRef.current, vol);
+        return;
+      }
+      // Band guard — a move that ends inside the spread loses on a binary
+      // ticket, and the measured losing windows were the ones whose normal
+      // candle could not clear the spread. Hold those windows.
+      const band = bandGuardCheck(m?.history ?? [], pair, tf.seconds);
+      if (band.blocked) {
+        pendingPullbackRef.current = null;
+        setPullbackState(null);
+        recordHold("band", sig, payout, minPayoutRef.current, vol);
         return;
       }
       const acc = accountRef.current;
@@ -1700,6 +1902,38 @@ export function useTradingTerminal() {
         }
         return;
       }
+      // Pullback entry (auto only, operator toggle) — do not chase. Arm a
+      // limit 0.5x the trigger candle's range against the side and fill only
+      // if price comes back within 5 candles. The scheme measured positive on
+      // the 60/180/300 s expiries out of sample; a longer expiry keeps the
+      // direct entry, and OFF keeps the direct entry everywhere.
+      if (!pending && pullbackArmed(pullbackEntryRef.current, tf.seconds)) {
+        const trigger = m?.history[m.history.length - 1];
+        const level = trigger ? pullbackLevel(trigger, sig.direction as Direction) : null;
+        if (trigger && level != null) {
+          const expiresAt = Date.now() + PULLBACK_WAIT_CANDLES * tf.seconds * 1000;
+          pendingPullbackRef.current = {
+            side: sig.direction as Direction,
+            level,
+            signal: sig,
+            pair,
+            timeframeId: tf.id,
+            triggerTime: trigger.time,
+            expiresAt,
+          };
+          setPullbackState({
+            side: sig.direction as Direction,
+            level,
+            expiresAt,
+          });
+          toast(
+            `Pullback armed — ${sig.direction} ${pair} waits for a 0.5× retrace (up to ${PULLBACK_WAIT_CANDLES} candles).`,
+          );
+          return;
+        }
+      }
+      pendingPullbackRef.current = null;
+      setPullbackState(null);
       placingRef.current = true;
       setPlacing(true);
       try {
@@ -1796,7 +2030,7 @@ export function useTradingTerminal() {
           }
         }
         toast(
-          `Auto entry — ${sig.direction} ${pairRef.current} · $${amount.toFixed(2)} · ${sig.consensus}% consensus`,
+          `${pending ? "Pullback fill" : "Auto entry"} — ${sig.direction} ${pairRef.current} · $${amount.toFixed(2)} · ${sig.consensus}% consensus`,
         );
       } catch (e) {
         toast.error(e instanceof Error ? e.message : "Failed to place auto trade.");
@@ -1822,7 +2056,7 @@ export function useTradingTerminal() {
         // is polled first and no synthetic bias is applied, so the matched
         // demo/live balances track real price movement.
         if (feedModeRef.current === "live" || feedModeRef.current === "demo") {
-          await pollLiveGold();
+          await pollLivePrice();
         }
         const bias =
           biasRef.current && biasRef.current.tradeId === open._id
@@ -2009,10 +2243,15 @@ export function useTradingTerminal() {
         Math.max(0, TIMEFRAMES.findIndex((t) => t.id === tf.id)),
         pairRef.current,
       );
-      // Payout guard — manual entries are held on poor risk/reward too.
-      if (payout < minPayoutRef.current) {
+      // Payout guard — manual entries are held on poor risk/reward too, and on
+      // the SAME volatility-adaptive minimum the auto loop gates on (the raw
+      // setting alone would let a manual click through a hold the machine
+      // itself would refuse).
+      const manualVol = volatilityRatioOf(marketRef.current?.history ?? []);
+      const manualMin = adaptiveMinPayout(minPayoutRef.current, manualVol);
+      if (payout < manualMin) {
         toast.error(
-          `Payout guard — current payout ~${payout}% is below your ${minPayoutRef.current}% minimum. Pick a longer timeframe or lower the guard.`,
+          `Payout guard — current payout ~${payout}% is below your ${manualMin}% minimum (vol ${manualVol.toFixed(2)}×). Pick a longer timeframe or lower the guard.`,
         );
         return;
       }
@@ -2298,6 +2537,17 @@ export function useTradingTerminal() {
     effectiveMaxDissent,
     effectiveMinPayout,
     effectiveRiskAmount,
+    // Entry guards — the operator toggle plus the live state both guards read.
+    pullbackEntryEnabled,
+    togglePullbackEntry,
+    bandGuard: bandGuardState,
+    // Quantora — the app's own contract engine. `quantora` is its live board;
+    // the switch makes its Rise/Fall read the auto entry source.
+    quantora: quantoraState,
+    quantoraAutoEnabled,
+    toggleQuantoraAuto,
+    // OFF hides a limit that was armed before the switch flipped.
+    pullback: running && pullbackEntryEnabled ? pullbackState : null,
     resetToday,
     guardLog,
     pnlToday,

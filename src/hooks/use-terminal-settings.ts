@@ -139,6 +139,18 @@ export function useTerminalSettings({
     DEFAULT_SETTINGS.spikeVolThreshold,
   );
   const spikeVolThresholdRef = useRef<number>(DEFAULT_SETTINGS.spikeVolThreshold);
+  // Pullback entry — arm a 0.5× retrace limit on 60–300 s expiries instead of
+  // chasing the trigger close. OFF keeps the direct entry on every expiry.
+  const [pullbackEntryEnabled, setPullbackEntryEnabled] = useState<boolean>(
+    DEFAULT_SETTINGS.pullbackEntryEnabled,
+  );
+  const pullbackEntryRef = useRef<boolean>(DEFAULT_SETTINGS.pullbackEntryEnabled);
+  // Quantora auto-trade — when ON the app's own Rise/Fall engine is the bot's
+  // entry source; OFF keeps the 17-agent board in charge.
+  const [quantoraAutoEnabled, setQuantoraAutoEnabled] = useState<boolean>(
+    DEFAULT_SETTINGS.quantoraAutoEnabled,
+  );
+  const quantoraAutoRef = useRef<boolean>(DEFAULT_SETTINGS.quantoraAutoEnabled);
   // Reset-today anchor: when > 0, today's P&L / order-budget window starts here.
   const [sessionStartAt, setSessionStartAt] = useState(0);
   const [dailyTarget, setDailyTarget] = useState<number>(
@@ -185,6 +197,12 @@ export function useTerminalSettings({
   useEffect(() => {
     spikeVolThresholdRef.current = spikeVolThreshold;
   }, [spikeVolThreshold]);
+  useEffect(() => {
+    pullbackEntryRef.current = pullbackEntryEnabled;
+  }, [pullbackEntryEnabled]);
+  useEffect(() => {
+    quantoraAutoRef.current = quantoraAutoEnabled;
+  }, [quantoraAutoEnabled]);
   useEffect(() => {
     reminderDelayByBrokerRef.current = reminderDelayByBroker;
   }, [reminderDelayByBroker]);
@@ -460,6 +478,32 @@ export function useTerminalSettings({
     [persist],
   );
 
+  // Pullback entry — the operator decides whether 60–300 s entries wait for a
+  // retrace or fill at the trigger close.
+  const togglePullbackEntry = useCallback(() => {
+    const next = !pullbackEntryRef.current;
+    setPullbackEntryEnabled(next);
+    persist({ pullbackEntryEnabled: next });
+    toast(
+      next
+        ? "Pullback entry on — 60–300 s entries wait for a 0.5× retrace instead of chasing."
+        : "Pullback entry off — entries fill at the trigger close.",
+    );
+  }, [persist]);
+
+  // Quantora auto-trade — switch the bot's entry source to the app's own
+  // Quantora engine (Rise/Fall). OFF returns the 17-agent board.
+  const toggleQuantoraAuto = useCallback(() => {
+    const next = !quantoraAutoRef.current;
+    setQuantoraAutoEnabled(next);
+    persist({ quantoraAutoEnabled: next });
+    toast(
+      next
+        ? "Quantora auto-trade on — the app's own Rise/Fall engine now places the bot's entries."
+        : "Quantora auto-trade off — the 17-agent board places the bot's entries.",
+    );
+  }, [persist]);
+
   const toggleConfidenceGuide = useCallback(() => {
     const next = !confidenceGuideEnabled;
     setConfidenceGuideEnabled(next);
@@ -561,6 +605,13 @@ export function useTerminalSettings({
     changeReminderDelay,
     toggleSpikeGuard,
     changeSpikeVolThreshold,
+    pullbackEntryEnabled,
+    setPullbackEntryEnabled,
+    togglePullbackEntry,
+    quantoraAutoEnabled,
+    setQuantoraAutoEnabled,
+    quantoraAutoRef,
+    toggleQuantoraAuto,
     changeDailyTarget,
     changeDailyStop,
     resetToday,

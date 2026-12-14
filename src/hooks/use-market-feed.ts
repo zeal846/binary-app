@@ -1,6 +1,7 @@
 import type { TimeframeId } from "@/convex/lib/constants";
+import { getPairConfig } from "@/convex/lib/constants";
 import type { SettingsPatch, FeedMode } from "@/hooks/terminal-types";
-import { GOLD_START_PRICE, LiveFeed, SimulatedMarket } from "@/lib/market";
+import { LiveFeed, SimulatedMarket } from "@/lib/market";
 import type { Candle, MarketFeed } from "@/lib/market";
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
@@ -11,13 +12,16 @@ export interface LiveFeedStatus {
   price?: number;
   at?: number;
   source?: string;
+  /** Pair the quote belongs to — the panel shows what was streamed. */
+  pair?: string;
 }
 
-interface LiveGoldResponse {
+interface LivePriceResponse {
   ok: boolean;
   price?: number;
   source?: string;
   error?: string;
+  pair?: string;
 }
 
 /** Feed refs owned by the parent terminal hook (rules: refs stay local). */
@@ -42,10 +46,12 @@ interface MarketFeedHookProps extends MarketFeedRefs {
   demoSynced: boolean;
   /** Active timeframe id used to seed the simulated market. */
   timeframeId: TimeframeId;
+  /** Active pair — the simulated feed quotes it at its own price and ATR. */
+  pair: string;
   /** Persist a settings patch (feed mode changes). */
   persist: (patch: SettingsPatch) => void;
-  /** Live gold price action from the backend. */
-  liveGold: () => Promise<LiveGoldResponse>;
+  /** Live price action from the backend — takes the active pair. */
+  livePrice: (pair: string) => Promise<LivePriceResponse>;
 }
 
 /**
@@ -58,10 +64,11 @@ interface MarketFeedHookProps extends MarketFeedRefs {
 export function useMarketFeed({
   broker,
   connections,
+  pair,
   demoSynced,
   timeframeId,
   persist,
-  liveGold,
+  livePrice,
   marketRef,
   liveFeedRef,
   feedLastPollRef,
@@ -76,16 +83,17 @@ export function useMarketFeed({
     feedModeRef.current = feedMode;
   }, [feedMode, feedModeRef]);
 
-  // Pulls a real XAU/USD price from the backend and feeds it into the active
-  // LiveFeed; the chart updates in near real time while in live mode.
-  const pollLiveGold = useCallback(async () => {
+  // Pulls the real price of the ACTIVE pair from the backend and feeds it into
+  // the LiveFeed; the chart updates in near real time while in live mode.
+  const pollLivePrice = useCallback(async () => {
     const nowT = Date.now();
     if (nowT - feedLastPollRef.current < 1200) return;
     feedLastPollRef.current = nowT;
     const feed = liveFeedRef.current;
     if (!feed) return;
+    const quotedPair = feed.pair;
     try {
-      const res = await liveGold();
+      const res = await livePrice(quotedPair);
       if (res.ok && typeof res.price === "number" && res.price > 0) {
         feed.applyTick(res.price, nowT);
         setLiveFeedStatus({
@@ -93,6 +101,7 @@ export function useMarketFeed({
           price: res.price,
           at: nowT,
           source: res.source,
+          pair: res.pair ?? quotedPair,
         });
         setCandles(feed.history.slice());
       } else {
@@ -100,6 +109,7 @@ export function useMarketFeed({
           ok: false,
           error: res.ok ? "No price returned." : (res.error ?? "Feed unavailable."),
           at: nowT,
+          pair: res.pair ?? quotedPair,
         });
       }
     } catch (e) {
@@ -107,9 +117,10 @@ export function useMarketFeed({
         ok: false,
         error: e instanceof Error ? e.message : "Feed unavailable.",
         at: Date.now(),
+        pair: quotedPair,
       });
     }
-  }, [liveGold, feedLastPollRef, liveFeedRef]);
+  }, [livePrice, feedLastPollRef, liveFeedRef]);
 
   // Switches between the offline simulated feed and the real gold feed.
   // "demo" and "live" BOTH stream the real XAU/USD price — the only
@@ -140,14 +151,17 @@ export function useMarketFeed({
     if (realTime) {
       if (!liveFeedRef.current) {
         const current = marketRef.current;
-        const live = new LiveFeed(current?.price ?? GOLD_START_PRICE);
+        const live = new LiveFeed(
+          current?.price ?? getPairConfig(pair).basePrice,
+          pair,
+        );
         live.history = current ? current.history.slice() : [];
         if (live.history.length < 30) live.seedHistory(64);
         liveFeedRef.current = live;
       }
       marketRef.current = liveFeedRef.current;
       setCandles(liveFeedRef.current.history.slice());
-      void pollLiveGold();
+      void pollLivePrice();
     } else {
       const current = marketRef.current;
       // Keep the existing simulated feed (e.g. first mount) untouched.
@@ -156,6 +170,7 @@ export function useMarketFeed({
         const sim = new SimulatedMarket(
           Math.floor(Math.random() * 1e9),
           timeframeId,
+          pair,
         );
         if (live) {
           sim.price = live.price;
@@ -171,13 +186,29 @@ export function useMarketFeed({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [feedMode]);
 
-  // Live feed poller — refreshes the real price every 2s while engaged
-  // (both the DEMO and LIVE feeds stream the same real gold price).
+  // Live feed poller — refreshes the real price of the active pair every 2s
+  // while engaged (both the DEMO and LIVE feeds stream the same real quote).
   useEffect(() => {
     if (!realTime) return;
-    const id = window.setInterval(() => void pollLiveGold(), 2000);
+    const id = window.setInterval(() => void pollLivePrice(), 2000);
     return () => window.clearInterval(id);
-  }, [realTime, pollLiveGold]);
+  }, [realTime, pollLivePrice]);
+
+  // Pair change while a real-time feed is engaged: the feed must quote the new
+  // pair at its own price and decimals, and must not carry the old pair's
+  // candles into the band guard or the chart.
+  useEffect(() => {
+    if (!realTime) return;
+    const live = liveFeedRef.current;
+    if (!live || live.pair === pair) return;
+    const next = new LiveFeed(getPairConfig(pair).basePrice, pair);
+    next.seedHistory(64);
+    liveFeedRef.current = next;
+    marketRef.current = next;
+    setCandles(next.history.slice());
+    void pollLivePrice();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pair, realTime]);
 
   // Auto feed on connect — when the selected broker flips to connected (e.g.
   // the connect dialog completes), engage the real-time gold feed. The SIMULATED
@@ -209,6 +240,6 @@ export function useMarketFeed({
     setFeedMode,
     setFeedModeState,
     liveFeedStatus,
-    pollLiveGold,
+    pollLivePrice,
   };
 }

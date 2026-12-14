@@ -145,6 +145,24 @@ describe("TradePanel manual trade entry", () => {
     expect(toggleSpikeGuard).toHaveBeenCalled();
   });
 
+  it("shows the app's own Quantora engine, with the external link as a reference", () => {
+    render(<TradePanel t={stubTerminal()} />);
+
+    // The card is the app's own engine, not a link-out-only mirror.
+    expect(screen.getByTestId("quantora-panel")).toBeInTheDocument();
+    expect(screen.getByText(/Quantora AI — app engine/)).toBeInTheDocument();
+    const link = screen.getByTestId("quantora-link");
+    expect(link).toHaveAttribute(
+      "href",
+      "https://optionstradingrobot.com/dashboard",
+    );
+    expect(link).toHaveAttribute("target", "_blank");
+    // The honest limit stays visible: digit contracts are Deriv-only signals.
+    expect(
+      screen.getByText(/Digit contracts \(Even\/Odd, Over\/Under,/),
+    ).toBeInTheDocument();
+  });
+
   it("shows the volume-scaled stake chip and never exceeds the configured amount", () => {
     render(
       <TradePanel
@@ -280,5 +298,53 @@ describe("TradePanel manual trade entry", () => {
       "noopener,noreferrer",
     );
     open.mockRestore();
+  });
+
+  it("shows the app's own Quantora board and toggles its auto-trade switch", () => {
+    const toggleQuantoraAuto = vi.fn();
+    const base = {
+      direction: null,
+      confidence: 0,
+      edge: 0,
+      sample: 60,
+      reason: "needs more prices",
+      brokers: ["deriv"],
+      autoRoutable: false,
+    };
+    render(
+      <TradePanel
+        t={stubTerminal({
+          broker: "deriv",
+          quantoraAutoEnabled: false,
+          toggleQuantoraAuto,
+          quantora: [
+            {
+              ...base,
+              contract: "RISE_FALL",
+              label: "Rise / Fall",
+              side: "RISE",
+              direction: "BUY",
+              confidence: 88,
+              reason: "EMA(8) is above EMA(21) by 1.20 ATR",
+              brokers: ["pocketoption", "quotex", "iqoption", "instaforex", "exnova", "deriv", "headway"],
+              autoRoutable: true,
+            },
+            { ...base, contract: "EVEN_ODD", label: "Even / Odd", side: "EVEN" },
+            { ...base, contract: "OVER_UNDER", label: "Over / Under", side: "HOLD" },
+            { ...base, contract: "MATCH_DIFFER", label: "Match / Differ", side: "HOLD" },
+          ],
+        })}
+      />,
+    );
+
+    expect(screen.getByTestId("quantora-panel")).toBeInTheDocument();
+    // Every contract family has a live read …
+    for (const id of ["RISE_FALL", "EVEN_ODD", "OVER_UNDER", "MATCH_DIFFER"]) {
+      expect(screen.getByTestId(`quantora-signal-${id}`)).toBeInTheDocument();
+    }
+    expect(screen.getByTestId("quantora-signal-RISE_FALL")).toHaveTextContent("RISE");
+    // … and the switch is wired to the terminal's persisted toggle.
+    fireEvent.click(screen.getByTestId("quantora-auto-switch"));
+    expect(toggleQuantoraAuto).toHaveBeenCalledTimes(1);
   });
 });

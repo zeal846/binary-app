@@ -145,6 +145,8 @@ const schema = defineSchema(
       boosterMinBand: v.optional(
         v.union(v.literal("low"), v.literal("medium"), v.literal("highest")),
       ), // minimum NLP band the machine may execute (low 70 / medium 90 / highest 95)
+      pullbackEntryEnabled: v.optional(v.boolean()), // pullback entry — 0.5× retrace limit on 60–300 s expiries (OFF = direct fill at the trigger close)
+      quantoraAutoEnabled: v.optional(v.boolean()), // Quantora auto-trade — the app's own Rise/Fall engine is the entry source when ON
       sessionStartAt: v.optional(v.number()), // reset-today anchor — P&L/orders window starts here
       dailyTarget: v.optional(v.number()), // USD — pause bot when session P&L reaches this (0 = off)
       dailyStop: v.optional(v.number()), // USD — pause bot when session P&L hits −this (0 = off)
@@ -251,6 +253,7 @@ const schema = defineSchema(
         v.literal("dissent"),
         v.literal("spike"),
         v.literal("booster"),
+        v.literal("band"),
       ),
       /** Agent-weight share opposing the winning direction at the hold (0-100). */
       dissent: v.number(),

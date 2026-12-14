@@ -8,6 +8,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { BotCards } from "@/components/dashboard/BotCards";
+import { QuantoraPanel } from "@/components/dashboard/QuantoraPanel";
 import { ExecutionPipeline } from "@/components/dashboard/ExecutionPipeline";
 import { TradeThroughPanel } from "@/components/dashboard/TradeThroughPanel";
 import { Progress } from "@/components/ui/progress";
@@ -24,6 +25,7 @@ import {
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
 import type { BoosterBand } from "@/lib/booster";
 import { BAND_LABEL } from "@/lib/booster";
+import { bandGuardMult } from "@/lib/entry-guard";
 import {
   clockTime,
   formatCountdown,
@@ -52,6 +54,13 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+
+/** Price precision for the guard readout — taken from the pair's own spread
+ *  (1 pip -> 5 decimals, so an FX level keeps its pips instead of "1.08"). */
+function guardPrice(value: number, spread: number): string {
+  const dp = spread > 0 ? Math.max(2, Math.ceil(-Math.log10(spread)) + 1) : 2;
+  return value.toFixed(dp);
+}
 
 /** Inline component: add a custom Telegram channel URL to the NLP bot. */
 function TelegramChannelAdd({ onAdd }: { onAdd: (url: string) => void }) {
@@ -87,6 +96,8 @@ function TelegramChannelAdd({ onAdd }: { onAdd: (url: string) => void }) {
 /** Trade Execution — mode, strategy gate, risk, payout guard, sounds, daily
  *  target/stop, order budget and the Buy/Sell buttons. */
 export function TradePanel({ t }: { t: TradingTerminal }) {
+  // The pair's own spread drives the guard readout's price precision.
+  const pairSpread = getPairConfig(t.pair).spread;
   const brokerMeta =
     BROKERS.find((b) => b.id === t.broker) ?? BROKERS[0];
   const brokerLabel = t.broker ? brokerMeta.label : "—";
@@ -557,6 +568,70 @@ export function TradePanel({ t }: { t: TradingTerminal }) {
           </p>
         </div>
 
+        {/* Entry guards — the band guard's spread clearance and the optional
+            pullback entry, both read from the live feed the machine trades. */}
+        <div>
+          <p className="mb-1.5 flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
+            <ShieldCheck className="size-3 text-amber-400" />
+            Entry guards
+          </p>
+          <div
+            data-testid="band-guard-state"
+            className={`rounded-lg border px-3 py-2 ${
+              t.bandGuard?.blocked
+                ? "border-rose-400/30 bg-rose-400/5"
+                : "border-emerald-400/30 bg-emerald-400/5"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+              <p className="text-xs font-bold">
+                Band guard —{" "}
+                {t.bandGuard ? (t.bandGuard.blocked ? "HOLDING" : "OPEN") : "READING"}
+              </p>
+              <span className="font-mono text-[10px] font-bold tabular-nums text-muted-foreground">
+                {t.bandGuard
+                  ? `typical ${guardPrice(t.bandGuard.typical, pairSpread)} · floor ${guardPrice(t.bandGuard.floor, pairSpread)}`
+                  : "waiting for candles"}
+              </span>
+            </div>
+            <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+              A normal candle must clear {bandGuardMult(t.timeframe.seconds)}× the{" "}
+              {t.pair} spread ({guardPrice(pairSpread, pairSpread)}) — a quieter
+              window holds the entry.
+            </p>
+          </div>
+          <div className="mt-2 flex items-center justify-between gap-3 rounded-lg border border-border/60 bg-card/60 px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-xs font-bold">
+                {(t.pullbackEntryEnabled ?? true)
+                  ? "Pullback entry on"
+                  : "Pullback entry off"}
+              </p>
+              <p className="mt-0.5 text-[10px] leading-4 text-muted-foreground">
+                {(t.pullbackEntryEnabled ?? true)
+                  ? "60–300 s entries wait for a 0.5× retrace (up to 5 candles) instead of chasing the trigger close."
+                  : "Entries fill at the trigger close on every expiry."}
+              </p>
+              <p
+                data-testid="pullback-state"
+                className="mt-1 font-mono text-[9px] font-bold tabular-nums text-muted-foreground"
+              >
+                {t.pullback
+                  ? `ARMED ${t.pullback.side} @ ${guardPrice(t.pullback.level, pairSpread)} · ${Math.max(0, Math.ceil((t.pullback.expiresAt - t.now) / 1000))}s left`
+                  : (t.pullbackEntryEnabled ?? true)
+                    ? "WAITING — no resting limit"
+                    : "OFF — direct fill"}
+              </p>
+            </div>
+            <Switch
+              data-testid="pullback-entry-switch"
+              checked={t.pullbackEntryEnabled ?? true}
+              onCheckedChange={t.togglePullbackEntry}
+              className="shrink-0"
+            />
+          </div>
+        </div>
+
         {/* Win-Rate Booster — adaptive agent weights + realized-band lock +
             loss-streak circuit breaker, all computed from REAL settled trades */}
         <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/[0.03] p-3">
@@ -688,6 +763,8 @@ export function TradePanel({ t }: { t: TradingTerminal }) {
         )}
 
         <BotCards results={t.botResults} scanMode={t.scanMode} />
+
+        <QuantoraPanel t={t} />
 
         {/* Telegram Channel Manager — add/remove custom Telegram channel URLs */}
         <div className="rounded-lg border border-border/60 bg-card/60 p-3">

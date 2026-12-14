@@ -22,6 +22,7 @@ export const record = mutation({
       v.literal("dissent"),
       v.literal("spike"),
       v.literal("booster"),
+      v.literal("band"),
     ),
     dissent: v.number(),
     volatility: v.optional(v.number()),

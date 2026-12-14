@@ -115,6 +115,14 @@ export interface PairConfig {
   volatility: "low" | "medium" | "medium-high" | "high" | "very-high";
   /** Base ATR per timeframe index (0=10s … 5=10m) — scales SL/TP */
   atrByTimeframe: [number, number, number, number, number, number];
+  /**
+   * Typical retail spread in the pair's price units — the band guard's
+   * reference. A normal candle must clear 3x this value before the machine
+   * risks a trade. It does not change the payout or the settlement.
+   */
+  spread: number;
+  /** Public market-data symbol the live feed quotes for this pair. */
+  feedSymbol: string;
   /** Typical payout % by timeframe index (0=10s … 5=10m) */
   payoutsByTimeframe: [number, number, number, number, number, number];
   /** Recommended timeframes for this pair */
@@ -128,6 +136,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "Gold OTC",
     label: "Gold OTC",
     basePrice: 2330,
+    spread: 0.3,
+    feedSymbol: "GC=F",
     volatility: "high",
     atrByTimeframe: [0.5, 1.5, 3, 6, 10, 18],
     payoutsByTimeframe: [80, 82, 84, 86, 88, 90],
@@ -138,6 +148,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "EUR/USD OTC",
     label: "EUR/USD OTC",
     basePrice: 1.0850,
+    spread: 0.0001,
+    feedSymbol: "EURUSD=X",
     volatility: "medium",
     atrByTimeframe: [0.00005, 0.00015, 0.0003, 0.0006, 0.001, 0.0018],
     payoutsByTimeframe: [82, 84, 86, 88, 90, 92],
@@ -148,6 +160,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "GBP/USD OTC",
     label: "GBP/USD OTC",
     basePrice: 1.2700,
+    spread: 0.0001,
+    feedSymbol: "GBPUSD=X",
     volatility: "high",
     atrByTimeframe: [0.00008, 0.00025, 0.0005, 0.001, 0.0016, 0.003],
     payoutsByTimeframe: [80, 82, 84, 87, 89, 90],
@@ -158,6 +172,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "USD/JPY OTC",
     label: "USD/JPY OTC",
     basePrice: 149.5,
+    spread: 0.01,
+    feedSymbol: "USDJPY=X",
     volatility: "medium",
     atrByTimeframe: [0.005, 0.015, 0.03, 0.06, 0.1, 0.18],
     payoutsByTimeframe: [78, 80, 82, 85, 87, 88],
@@ -168,6 +184,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "AUD/USD OTC",
     label: "AUD/USD OTC",
     basePrice: 0.6550,
+    spread: 0.0001,
+    feedSymbol: "AUDUSD=X",
     volatility: "medium-high",
     atrByTimeframe: [0.00004, 0.00012, 0.00025, 0.0005, 0.0008, 0.0015],
     payoutsByTimeframe: [78, 80, 82, 84, 86, 88],
@@ -178,6 +196,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "Bitcoin OTC",
     label: "Bitcoin OTC",
     basePrice: 64500,
+    spread: 10,
+    feedSymbol: "BTC-USD",
     volatility: "very-high",
     atrByTimeframe: [15, 50, 100, 200, 350, 600],
     payoutsByTimeframe: [85, 88, 90, 92, 94, 95],
@@ -188,6 +208,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "Ether OTC",
     label: "Ether OTC",
     basePrice: 3450,
+    spread: 1.5,
+    feedSymbol: "ETH-USD",
     volatility: "very-high",
     atrByTimeframe: [3, 10, 20, 40, 70, 120],
     payoutsByTimeframe: [83, 86, 88, 90, 92, 93],
@@ -198,6 +220,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "EUR/GBP OTC",
     label: "EUR/GBP OTC",
     basePrice: 0.8540,
+    spread: 0.0001,
+    feedSymbol: "EURGBP=X",
     volatility: "low",
     atrByTimeframe: [0.00002, 0.00006, 0.00012, 0.00025, 0.0004, 0.0007],
     payoutsByTimeframe: [78, 80, 82, 84, 86, 88],
@@ -208,6 +232,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "USD/CAD OTC",
     label: "USD/CAD OTC",
     basePrice: 1.3650,
+    spread: 0.00012,
+    feedSymbol: "USDCAD=X",
     volatility: "medium",
     atrByTimeframe: [0.00004, 0.00012, 0.00025, 0.0005, 0.0008, 0.0015],
     payoutsByTimeframe: [78, 80, 82, 84, 86, 87],
@@ -218,6 +244,8 @@ export const PAIR_CONFIGS: Record<string, PairConfig> = {
     id: "Silver OTC",
     label: "Silver OTC",
     basePrice: 28.5,
+    spread: 0.02,
+    feedSymbol: "SI=F",
     volatility: "high",
     atrByTimeframe: [0.02, 0.06, 0.12, 0.25, 0.4, 0.7],
     payoutsByTimeframe: [80, 82, 84, 87, 89, 90],
@@ -232,6 +260,16 @@ export const OTC_PAIRS = Object.keys(PAIR_CONFIGS) as string[];
 /** Lookup helper — falls back to Gold OTC config if pair is unknown. */
 export function getPairConfig(pairId: string): PairConfig {
   return PAIR_CONFIGS[pairId] ?? PAIR_CONFIGS["Gold OTC"];
+}
+
+/**
+ * Decimals a pair's price needs, taken from its own spread: a 1-pip pair
+ * (0.0001) gets 5 decimals, a 1-cent spread gets 3. Both the simulated feed
+ * and the live feed round with this, so an FX chart never collapses to cents.
+ */
+export function priceDecimals(spread: number): number {
+  if (!(spread > 0)) return 2;
+  return Math.max(2, Math.ceil(-Math.log10(spread)) + 1);
 }
 
 export const TIMEFRAMES = [
@@ -339,6 +377,8 @@ export const DEFAULT_SETTINGS = {
   spikeVolThreshold: 1.4, // live volatility ratio above which the spike guard holds (1.2–2.0)
   boosterEnabled: true, // Win-Rate Booster — adaptive agent weights + realized-band lock + loss-streak breaker
   boosterMinBand: "medium" as const, // minimum NLP band the machine may execute (low 70 / medium 90 / highest 95)
+  pullbackEntryEnabled: true, // Pullback entry — 60–300 s entries wait for a 0.5× retrace instead of chasing the trigger close
+  quantoraAutoEnabled: false, // Quantora auto-trade — the app's own Rise/Fall engine places the bot's entries when ON
   reminderDelayMinutes: 30, // unconfirmed routed-ticket email reminder delay (5–1440 min)
   autoRoute: false, // auto-route every execution to the broker ticket ledger when placed
 };

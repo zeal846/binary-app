@@ -4,6 +4,7 @@ import {
   runNeuralNetworkBot,
   runAiAgentBot,
   gateBotWithClock,
+  settledTradeOwner,
   TELEGRAM_CHANNELS,
 } from "../bots";
 import { bullBearClock, effectiveTradeGate } from "../signal-engine";
@@ -604,5 +605,52 @@ describe("gateBotWithClock", () => {
     const hold = { ...bot, direction: "HOLD" as const };
     expect(gateBotWithClock(hold, bullBearClock(down))).toBe(hold);
     expect(gateBotWithClock(bot, null)).toBe(bot);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Settled-trade attribution — one trade belongs to one bot card
+// ---------------------------------------------------------------------------
+
+describe("settledTradeOwner", () => {
+  it("gives each settled trade to exactly one bot", () => {
+    const owners = [
+      settledTradeOwner({ agents: [{ name: "TELEGRAM_NLP" }, { name: "CLAUDE" }] }),
+      settledTradeOwner({ agents: [{ name: "NEURAL_NETWORK" }] }),
+      settledTradeOwner({ agents: [{ name: "CLAUDE" }, { name: "GROK" }] }),
+    ];
+    expect(owners).toEqual(["TELEGRAM_NLP", "NEURAL_NETWORK", "AI_AGENT"]);
+    // Three trades, three different owners — nothing is counted twice.
+    expect(new Set(owners).size).toBe(3);
+  });
+
+  it("prefers an explicit bot source stamp over the vote board", () => {
+    expect(
+      settledTradeOwner({
+        botSource: "NEURAL_NETWORK",
+        agents: [{ name: "TELEGRAM_NLP" }],
+      }),
+    ).toBe("NEURAL_NETWORK");
+    // An unknown stamp falls back to the board.
+    expect(
+      settledTradeOwner({
+        botSource: "SOMETHING_ELSE",
+        agents: [{ name: "TELEGRAM_NLP" }],
+      }),
+    ).toBe("TELEGRAM_NLP");
+  });
+
+  it("claims a trade with no vote board for the AI agent only", () => {
+    expect(settledTradeOwner({})).toBe("AI_AGENT");
+    expect(settledTradeOwner({ agents: [] })).toBe("AI_AGENT");
+  });
+
+  it("gives a Quantora trade to no board bot card", () => {
+    // The app's own Quantora engine placed it — the AI_AGENT card's realized
+    // win rate must not claim that trade.
+    expect(
+      settledTradeOwner({ agents: [{ name: "QUANTORA" }, { name: "CLAUDE" }] }),
+    ).toBeNull();
+    expect(settledTradeOwner({ botSource: "QUANTORA" })).toBeNull();
   });
 });

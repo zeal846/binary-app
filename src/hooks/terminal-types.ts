@@ -54,8 +54,8 @@ export interface GuardLogEntry {
   consensus: number;
   payout: number;
   minPayout: number;
-  /** Why the machine held — payout guard, dissent guard or spike guard. */
-  reason: "payout" | "dissent" | "spike" | "booster";
+  /** Why the machine held — payout, dissent, spike, booster or band guard. */
+  reason: "payout" | "dissent" | "spike" | "booster" | "band";
   /** Agent-weight share opposing the winning direction at the hold (0-100). */
   dissent?: number;
   /** Live volatility ratio at the hold — the spike guard's trigger. */
@@ -120,6 +120,10 @@ export interface SettingsPatch {
   boosterEnabled?: boolean;
   /** Minimum NLP band the machine may execute under the booster. */
   boosterMinBand?: BoosterBand;
+  /** Pullback entry — 60–300 s entries wait for a 0.5× retrace (OFF = direct fill). */
+  pullbackEntryEnabled?: boolean;
+  /** Quantora auto-trade — the app's own Rise/Fall engine is the entry source. */
+  quantoraAutoEnabled?: boolean;
   sessionStartAt?: number;
   dailyTarget?: number;
   dailyStop?: number;

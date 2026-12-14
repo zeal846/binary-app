@@ -357,13 +357,14 @@ export function buildMarketScoreReport(
 // 4) BINARY AI STANDBY HOLD (guard held a would-be trade — machine stands by)
 // ---------------------------------------------------------------------------
 
-export type HoldReason = "payout" | "dissent" | "spike" | "booster";
+export type HoldReason = "payout" | "dissent" | "spike" | "booster" | "band";
 
 export const HOLD_REASON_LABEL: Record<HoldReason, string> = {
   payout: "Payout guard",
   dissent: "Dissent guard",
   spike: "Volatility spike guard",
   booster: "Win-Rate Booster",
+  band: "Band guard",
 };
 
 export interface StandbyHoldInput {

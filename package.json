@@ -9,6 +9,8 @@
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "playwright test",
+    "audit:horizon": "vitest run --config vitest.audit.config.ts scripts/horizon-audit.audit.test.ts",
+    "audit:spreads": "vitest run --config vitest.audit.config.ts scripts/spread-verify.audit.test.ts",
     "lint": "eslint .",
     "format": "prettier --write .",
     "preview": "vite preview"

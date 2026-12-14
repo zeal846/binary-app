@@ -7,7 +7,13 @@ import {
   pairLabel,
 } from "@/lib/market";
 import type { Candle } from "@/lib/market";
-import { MAX_LEDGER_BALANCE, TIMEFRAMES, normalizeBalance } from "@/convex/lib/constants";
+import {
+  MAX_LEDGER_BALANCE,
+  PAIR_CONFIGS,
+  TIMEFRAMES,
+  normalizeBalance,
+  priceDecimals,
+} from "@/convex/lib/constants";
 
 describe("constants", () => {
   it("starts gold at the configured OTC reference price", () => {
@@ -123,6 +129,35 @@ describe("SimulatedMarket", () => {
     const c = m.next({ direction: "SELL", confidence: 99 });
     expect(c.open).toBe(m.history[m.history.length - 2].close);
   });
+
+  it("quotes an FX pair at its own price, in pips (not gold dollars)", () => {
+    const candles = new SimulatedMarket(31, "1m", "EUR/USD OTC").seedHistory(64);
+    const closes = candles.map((c) => c.close);
+    // Around the 1.0850 base price, never around gold.
+    for (const close of closes) {
+      expect(Math.abs(close - 1.085)).toBeLessThan(0.03);
+    }
+    // A 1m EUR/USD candle is a few pips, not a dollar: 5-decimal quotes.
+    const ranges = candles.map((c) => c.high - c.low).sort((a, b) => a - b);
+    const median = ranges[Math.floor(ranges.length / 2)];
+    expect(median).toBeGreaterThan(0.00002);
+    expect(median).toBeLessThan(0.002);
+    for (const c of candles) {
+      expect(Math.abs(c.close * 1e5 - Math.round(c.close * 1e5))).toBeLessThan(1e-6);
+    }
+  });
+
+  it("sizes a JPY pair in pip decimals and a crypto pair at its own price", () => {
+    const jpy = new SimulatedMarket(3, "1m", "USD/JPY OTC").seedHistory(32);
+    const lastJpy = jpy[jpy.length - 1].close;
+    expect(Math.abs(lastJpy - 149.5)).toBeLessThan(1);
+    // 3-decimal quotes for a JPY pair.
+    expect(Math.abs(lastJpy * 1e3 - Math.round(lastJpy * 1e3))).toBeLessThan(1e-6);
+
+    const btc = new SimulatedMarket(4, "5m", "Bitcoin OTC").seedHistory(32);
+    const lastBtc = btc[btc.length - 1].close;
+    expect(Math.abs(lastBtc - 64500)).toBeLessThan(3000);
+  });
 });
 
 describe("LiveFeed", () => {
@@ -204,5 +239,30 @@ describe("LiveFeed", () => {
     for (const v of [c.open, c.high, c.low, c.close]) {
       expect(Math.round(v * 100) / 100).toBe(v);
     }
+  });
+
+  it("keeps an FX quote in its own decimals (5 dp for a 1-pip pair)", () => {
+    const feed = new LiveFeed(1.085, "EUR/USD OTC");
+    expect(feed.pair).toBe("EUR/USD OTC");
+    feed.seedHistory(8);
+    feed.applyTick(1.08502, 1);
+    expect(feed.price).toBe(1.08502);
+    const c = feed.next(null);
+    expect(c.close).toBe(1.08502);
+    // A seed window for FX must stay inside a few pips, not gold dollars.
+    for (const candle of feed.history) {
+      expect(Math.abs(candle.close - 1.08502)).toBeLessThan(0.01);
+    }
+  });
+
+  it("gives every pair its own live-feed symbol", () => {
+    expect(PAIR_CONFIGS["EUR/USD OTC"].feedSymbol).toBe("EURUSD=X");
+    expect(PAIR_CONFIGS["USD/JPY OTC"].feedSymbol).toBe("USDJPY=X");
+    expect(PAIR_CONFIGS["Gold OTC"].feedSymbol).toBe("GC=F");
+    for (const [id, cfg] of Object.entries(PAIR_CONFIGS)) {
+      expect(cfg.feedSymbol.length, id).toBeGreaterThan(0);
+    }
+    expect(priceDecimals(PAIR_CONFIGS["EUR/USD OTC"].spread)).toBe(5);
+    expect(priceDecimals(PAIR_CONFIGS["Gold OTC"].spread)).toBe(2);
   });
 });

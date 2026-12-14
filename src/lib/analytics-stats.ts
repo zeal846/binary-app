@@ -36,8 +36,8 @@ export interface GuardEventLike {
   minPayout: number;
   consensus: number;
   at: number;
-  /** Why the machine held — payout guard (default), dissent/spike guard, or a Win-Rate Booster hold (breaker / band lock). */
-  reason?: "payout" | "dissent" | "spike" | "booster";
+  /** Why the machine held — payout guard (default), dissent/spike guard, a Win-Rate Booster hold, or the band guard. */
+  reason?: "payout" | "dissent" | "spike" | "booster" | "band";
 }
 
 export interface AnalyticsStats {
@@ -463,7 +463,7 @@ export function computeGuardStats(guardFiltered: GuardEventLike[]): GuardStats {
   // The payout gap only means something for payout-guard holds — dissent
   // and spike holds can happen while the payout is fine, so they'd skew it.
   const payoutHolds = guardFiltered.filter(
-    (g) => g.reason !== "dissent" && g.reason !== "spike",
+    (g) => g.reason !== "dissent" && g.reason !== "spike" && g.reason !== "band",
   );
   const avgGap = payoutHolds.length
     ? payoutHolds.reduce((s, g) => s + (g.minPayout - g.payout), 0) /
@@ -541,7 +541,11 @@ export function computeGuardSavings(
   winRate: number,
 ): GuardSavings {
   const payoutHolds = guardFiltered.filter(
-    (g) => g.reason !== "dissent" && g.reason !== "spike" && g.reason !== "booster",
+    (g) =>
+      g.reason !== "dissent" &&
+      g.reason !== "spike" &&
+      g.reason !== "booster" &&
+      g.reason !== "band",
   ).length;
   const dissentHolds = guardFiltered.filter((g) => g.reason === "dissent").length;
   const spikeHolds = guardFiltered.filter((g) => g.reason === "spike").length;

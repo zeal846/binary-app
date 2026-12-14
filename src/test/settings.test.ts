@@ -283,6 +283,52 @@ describe("Trading settings (real backend)", () => {
     expect(doc?.confidenceByTimeframe?.["pocketoption:1m"]).toBe(80);
   });
 
+  it("persists the pullback entry switch and defaults it to on", async () => {
+    const { asUser } = makeTestBackend();
+    const { harness } = await asUser();
+
+    // A fresh settings row carries the default (pullback entry ON).
+    await harness.mutation(api.trading.settings.upsert, {});
+    let doc = await harness.query(api.trading.settings.get);
+    expect(doc?.pullbackEntryEnabled).toBe(DEFAULT_SETTINGS.pullbackEntryEnabled);
+    expect(doc?.pullbackEntryEnabled).toBe(true);
+
+    // The operator switch persists …
+    await harness.mutation(api.trading.settings.upsert, {
+      pullbackEntryEnabled: false,
+    });
+    doc = await harness.query(api.trading.settings.get);
+    expect(doc?.pullbackEntryEnabled).toBe(false);
+
+    // … and a later unrelated update keeps it.
+    await harness.mutation(api.trading.settings.upsert, { riskAmount: 25 });
+    doc = await harness.query(api.trading.settings.get);
+    expect(doc?.pullbackEntryEnabled).toBe(false);
+    expect(doc?.riskAmount).toBe(25);
+  });
+
+  it("defaults Quantora auto-trade to OFF and persists the switch", async () => {
+    const { asUser } = makeTestBackend();
+    const { harness } = await asUser();
+
+    await harness.mutation(api.trading.settings.upsert, {});
+    let doc = await harness.query(api.trading.settings.get);
+    expect(doc?.quantoraAutoEnabled).toBe(DEFAULT_SETTINGS.quantoraAutoEnabled);
+    expect(doc?.quantoraAutoEnabled).toBe(false);
+
+    await harness.mutation(api.trading.settings.upsert, {
+      quantoraAutoEnabled: true,
+    });
+    doc = await harness.query(api.trading.settings.get);
+    expect(doc?.quantoraAutoEnabled).toBe(true);
+
+    // An unrelated update keeps it.
+    await harness.mutation(api.trading.settings.upsert, { riskAmount: 15 });
+    doc = await harness.query(api.trading.settings.get);
+    expect(doc?.quantoraAutoEnabled).toBe(true);
+    expect(doc?.riskAmount).toBe(15);
+  });
+
   it("persists the reminder delay and clamps it to the 5–1440 minute band", async () => {
     const { asUser } = makeTestBackend();
     const { harness } = await asUser();

@@ -67,6 +67,8 @@ export const upsert = mutation({
     boosterMinBand: v.optional(
       v.union(v.literal("low"), v.literal("medium"), v.literal("highest")),
     ),
+    pullbackEntryEnabled: v.optional(v.boolean()),
+    quantoraAutoEnabled: v.optional(v.boolean()),
     sessionStartAt: v.optional(v.number()),
     dailyTarget: v.optional(v.number()),
     dailyStop: v.optional(v.number()),
@@ -151,6 +153,10 @@ export const upsert = mutation({
             : DEFAULT_SETTINGS.spikeVolThreshold,
         boosterEnabled: patch.boosterEnabled ?? DEFAULT_SETTINGS.boosterEnabled,
         boosterMinBand: patch.boosterMinBand ?? DEFAULT_SETTINGS.boosterMinBand,
+        pullbackEntryEnabled:
+          patch.pullbackEntryEnabled ?? DEFAULT_SETTINGS.pullbackEntryEnabled,
+        quantoraAutoEnabled:
+          patch.quantoraAutoEnabled ?? DEFAULT_SETTINGS.quantoraAutoEnabled,
         sessionStartAt: patch.sessionStartAt,
         dailyTarget: patch.dailyTarget ?? DEFAULT_SETTINGS.dailyTarget,
         dailyStop: patch.dailyStop ?? DEFAULT_SETTINGS.dailyStop,
@@ -197,6 +203,8 @@ export const upsert = mutation({
       maxDissentByTimeframe?: Record<string, number>;
       spikeGuardEnabled?: boolean;
       spikeVolThreshold?: number;
+      pullbackEntryEnabled?: boolean;
+      quantoraAutoEnabled?: boolean;
       sessionStartAt?: number;
       dailyTarget?: number;
       dailyStop?: number;
@@ -258,6 +266,12 @@ export const upsert = mutation({
     }
     if (patch.spikeVolThreshold !== undefined) {
       update.spikeVolThreshold = clampSpikeVolThreshold(patch.spikeVolThreshold);
+    }
+    if (patch.pullbackEntryEnabled !== undefined) {
+      update.pullbackEntryEnabled = patch.pullbackEntryEnabled;
+    }
+    if (patch.quantoraAutoEnabled !== undefined) {
+      update.quantoraAutoEnabled = patch.quantoraAutoEnabled;
     }
     if (patch.sessionStartAt !== undefined) update.sessionStartAt = patch.sessionStartAt;
     if (patch.dailyTarget !== undefined) update.dailyTarget = patch.dailyTarget;
