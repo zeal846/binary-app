@@ -190,7 +190,10 @@ export function ConsensusGauge({ value, threshold }: { value: number; threshold:
 
   return (
     <div className="relative">
-      <svg viewBox="0 0 160 112" className="w-full">
+      <svg
+        viewBox="0 0 160 112"
+        className="mx-auto w-full max-w-[320px] overflow-visible"
+      >
         <path
           d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
           stroke="currentColor"

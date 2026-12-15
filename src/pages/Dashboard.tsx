@@ -88,6 +88,27 @@ export default function Dashboard() {
           <div className="min-w-0">
             <BullBearClockCard t={t} />
           </div>
+          {/* Consensus dashboards — directly under the Bull/Bear clock in the
+              same left column, spanning the clock's width. One column on
+              phones, two columns on md+; every panel reads the live terminal
+              data it already had. */}
+          <div
+            data-testid="clock-consensus-dashboards"
+            className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2"
+          >
+            <div className="min-w-0 [&>*]:h-full">
+              <ConsensusCard t={t} />
+            </div>
+            <div className="min-w-0 [&>*]:h-full">
+              <NeuralArchPanel t={t} />
+            </div>
+            <div className="min-w-0 [&>*]:h-full">
+              <AiAgentConsensusPanel t={t} />
+            </div>
+            <div className="min-w-0 [&>*]:h-full">
+              <TelegramVerdictPanel t={t} />
+            </div>
+          </div>
           <div className="order-5 min-w-0 lg:order-none">
             <StatsRow t={t} />
           </div>
@@ -104,20 +125,8 @@ export default function Dashboard() {
           <div className="order-2 min-w-0 lg:order-none">
             <TradePanel t={t} />
           </div>
-          <div className="order-3 min-w-0 lg:order-none">
-            <ConsensusCard t={t} />
-          </div>
           <div className="order-4 min-w-0 lg:order-none">
             <AgentsCard t={t} />
-          </div>
-          <div className="order-4 min-w-0 lg:order-none">
-            <NeuralArchPanel t={t} />
-          </div>
-          <div className="order-4 min-w-0 lg:order-none">
-            <AiAgentConsensusPanel t={t} />
-          </div>
-          <div className="order-4 min-w-0 lg:order-none">
-            <TelegramVerdictPanel t={t} />
           </div>
           <div className="order-7 min-w-0 lg:order-none">
             <SignalLogCard t={t} />
