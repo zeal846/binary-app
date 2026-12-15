@@ -538,7 +538,8 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
                         ? "animate-pulse bg-emerald-400"
                         : feedState.key === "demo"
                           ? "animate-pulse bg-sky-400"
-                          : feedState.key === "liveUnmatched"
+                          : feedState.key === "liveUnsynced" ||
+                              feedState.key === "liveUnmatched"
                             ? "animate-pulse bg-amber-400"
                             : "bg-amber-400"
                     }`}
@@ -590,7 +591,8 @@ export function AccountStrip({ t }: { t: TradingTerminal }) {
                   (S) to switch to the real DEMO feed
                 </p>
               )}
-              {feedState.key === "liveUnmatched" && (
+              {(feedState.key === "liveUnsynced" ||
+                feedState.key === "liveUnmatched") && (
                 <p className="mt-0.5 flex items-center gap-1 text-[10px] font-semibold text-amber-300">
                   <AlertTriangle className="size-3" />
                   Live mode — match the live balance to {brokerMeta.label} (S){" "}

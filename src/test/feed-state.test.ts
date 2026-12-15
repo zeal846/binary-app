@@ -9,9 +9,10 @@ import { describe, expect, it } from "vitest";
  *   · SIMULATED FEED → demo mode, real demo balance NOT matched to a broker
  *                      (local demo only). NEVER shown outside demo mode.
  *   · DEMO FEED      → demo mode, real demo balance matched to a broker.
- *   · LIVE FEED      → live mode, real live balance matched to a broker.
- *   · LIVE FEED · UNSYNCED → live mode before the live balance is matched —
- *                      never a fake LIVE.
+ *   · LIVE FEED      → live mode with the real gold feed engaged. It shows
+ *                      as soon as the live account is active; an unmatched
+ *                      live balance keeps the amber tone and sync warning.
+ *   · LIVE FEED · UNSYNCED → live mode with the real feed not engaged.
  */
 describe("resolveFeedState", () => {
   it("shows SIMULATED FEED in demo mode when the demo balance is not matched — even with the live feed engaged", () => {
@@ -54,7 +55,7 @@ describe("resolveFeedState", () => {
     expect(s.label).toBe("SIMULATED FEED");
   });
 
-  it("shows LIVE FEED in live mode only when the live balance is matched and the real feed is on", () => {
+  it("shows LIVE FEED in live mode when the real feed is on and the live balance is matched", () => {
     const s = resolveFeedState({
       feedMode: "live",
       accountType: "live",
@@ -64,14 +65,25 @@ describe("resolveFeedState", () => {
     expect(s.label).toBe("LIVE FEED");
   });
 
-  it("never fakes LIVE in live mode when the live balance is not matched yet", () => {
+  it("shows LIVE FEED in live mode when the real feed is on but the live balance is not matched yet", () => {
     const s = resolveFeedState({
       feedMode: "live",
       accountType: "live",
       selectedAccount: { syncedAt: null },
     });
-    expect(s.key).toBe("liveUnmatched");
-    expect(s.label).toBe("LIVE FEED · UNSYNCED");
+    expect(s.key).toBe("liveUnsynced");
+    expect(s.label).toBe("LIVE FEED");
+    expect(s.tone).toContain("amber");
+  });
+
+  it("shows LIVE FEED in live mode when the real feed is on and no live account exists yet", () => {
+    const s = resolveFeedState({
+      feedMode: "live",
+      accountType: "live",
+      selectedAccount: null,
+    });
+    expect(s.key).toBe("liveUnsynced");
+    expect(s.label).toBe("LIVE FEED");
   });
 
   it("labels a live account on the offline feed as UNSYNCED — never SIMULATED (demo-only) and never LIVE", () => {

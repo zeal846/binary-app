@@ -15,18 +15,22 @@ import { ArrowDownRight, ArrowUpRight, Minus } from "lucide-react";
 //   · DEMO FEED      → demo mode whose terminal demo balance HAS been
 //                      matched to the real-time demo balance of a
 //                      synchronously connected broker — real, not local.
-//   · LIVE FEED      → live mode whose live balance HAS been matched to the
-//                      real-time live balance of a synchronously connected
-//                      broker — real executions on the broker layer.
-//   · LIVE FEED · UNSYNCED → live mode BEFORE the live balance is matched
-//                      (or the feed is not live): the feed never fakes
-//                      LIVE — the machine stays on standby until the sync
-//                      lands, exactly like SIMULATED holds demo trades.
+//   · LIVE FEED      → live mode with the real gold feed engaged. It shows
+//                      the moment the live account is active (the feed is
+//                      real); an unmatched live balance keeps the amber
+//                      tone and the sync warning, but the label stays LIVE.
+//   · LIVE FEED · UNSYNCED → live mode with the real feed NOT engaged (a
+//                      manual offline override): the feed never fakes LIVE.
 // The badge auto-flips the moment the sync lands, with no reload — nothing
 // is mocked or fabricated on either side.
 // ---------------------------------------------------------------------------
 
-export type FeedStateKey = "live" | "liveUnmatched" | "demo" | "simulated";
+export type FeedStateKey =
+  | "live"
+  | "liveUnsynced"
+  | "liveUnmatched"
+  | "demo"
+  | "simulated";
 
 export interface FeedStateInfo {
   key: FeedStateKey;
@@ -59,22 +63,31 @@ export function resolveFeedState(t: FeedStateInput): FeedStateInfo {
           hint: "Demo mode only — local demo before the real demo balance is matched. Sync the demo balance to the connected broker (S) to switch to the real DEMO feed.",
         };
   }
-  // Live mode — LIVE FEED only ever shows after the real live balance has
-  // been synchronously matched AND the real gold feed is engaged. Any other
-  // live state is honestly labeled UNSYNCED (never a fake LIVE).
-  return matched && t.feedMode === "live"
-    ? {
-        key: "live" as const,
-        label: "LIVE FEED",
-        tone: "border-emerald-400/30 bg-emerald-400/10 text-emerald-300",
-        hint: "Real live — live account balance matched to the connected broker's real-time balance; executions mirror on the broker layer.",
-      }
-    : {
-        key: "liveUnmatched" as const,
-        label: "LIVE FEED · UNSYNCED",
-        tone: "border-amber-400/40 bg-amber-400/10 text-amber-300",
-        hint: "Live mode — the live balance has not been synchronously matched to the connected broker yet. Sync it (S) before any trade executes on the broker layer.",
-      };
+  // Live mode — the real gold feed is engaged automatically, so the badge
+  // reads LIVE FEED the moment the live account is active. The balance match
+  // is a separate gate: an unmatched live balance keeps the amber tone and
+  // the sync warning, but the feed itself is still the real one.
+  if (t.feedMode === "live") {
+    return matched
+      ? {
+          key: "live" as const,
+          label: "LIVE FEED",
+          tone: "border-emerald-400/30 bg-emerald-400/10 text-emerald-300",
+          hint: "Real live — live account balance matched to the connected broker's real-time balance; executions mirror on the broker layer.",
+        }
+      : {
+          key: "liveUnsynced" as const,
+          label: "LIVE FEED",
+          tone: "border-amber-400/40 bg-amber-400/10 text-amber-300",
+          hint: "Live feed — real gold prices are streaming on the live account. Match the live balance (S) before any trade executes on the broker layer.",
+        };
+  }
+  return {
+    key: "liveUnmatched" as const,
+    label: "LIVE FEED · UNSYNCED",
+    tone: "border-amber-400/40 bg-amber-400/10 text-amber-300",
+    hint: "Live mode — the real feed is not engaged. Switch the feed to LIVE and match the live balance (S) before any trade executes on the broker layer.",
+  };
 }
 
 /** Direction chip — green BUY / red SELL / amber HOLD. */

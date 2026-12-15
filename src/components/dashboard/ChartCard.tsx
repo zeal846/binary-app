@@ -31,9 +31,10 @@ export function ChartCard({ t }: { t: TradingTerminal }) {
   // Market trade feed badge — the truth about what the terminal is trading,
   // shared with the account strip so every surface (operator + subscriber)
   // shows the same honest label. SIMULATED only in demo mode before the
-  // broker match; DEMO only in demo mode after the match; LIVE only in live
-  // mode after the match (else LIVE FEED · UNSYNCED). Auto-flips the moment
-  // the sync lands, with no reload.
+  // broker match; DEMO only in demo mode after the match; LIVE whenever the
+  // live account's real feed is on (amber until the live balance is matched;
+  // UNSYNCED only if the feed is manually offline). Auto-flips the moment the
+  // sync lands, with no reload.
   const feedBadge = resolveFeedState(t);
 
   return (
