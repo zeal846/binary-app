@@ -21,12 +21,12 @@ import {
   type GainzIntervalId,
 } from "@/lib/gainzalgo";
 import {
-  DEFAULT_GAINZ_STRATEGY_ID,
-  GAINZ_STRATEGIES,
   computeGainzIndicators,
   describeGainzStrategy,
-  getGainzStrategy,
 } from "@/lib/gainzalgo-indicators";
+import { useGainzPlugins } from "@/hooks/use-gainzalgo-plugins";
+import { resolveGainzStrategy } from "@/lib/gainzalgo-plugins";
+import { setGainzAutoSignal } from "@/lib/gainzalgo-auto";
 import {
   AlertTriangle,
   Loader2,
@@ -84,17 +84,26 @@ export interface GainzChartFocus {
 export function GainzChartCard({
   defaultPair,
   focus,
+  autoTradeEnabled,
+  onToggleAutoTrade,
 }: {
   defaultPair?: string;
   focus?: GainzChartFocus | null;
+  autoTradeEnabled?: boolean;
+  onToggleAutoTrade?: () => void;
 }) {
+  const { plugins, install, uninstall } = useGainzPlugins();
   const [symbol, setSymbol] = useState<string>(() =>
     gainzSymbolForPair(defaultPair),
   );
   const [intervalId, setIntervalId] = useState<GainzIntervalId>("1m");
-  const [strategyId, setStrategyId] = useState<string>(
-    DEFAULT_GAINZ_STRATEGY_ID,
-  );
+  const [strategyId, setStrategyId] = useState<string>("off");
+  useEffect(() => {
+    if (strategyId !== "off" && !plugins.some((p) => p.id === strategyId)) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setStrategyId("off");
+    }
+  }, [plugins, strategyId]);
 
   // Apply an external selection (e.g. from the screener) when its token changes.
   const lastTokenRef = useRef<number>(0);
@@ -113,13 +122,26 @@ export function GainzChartCard({
   );
   const meta = gainzSymbol(symbol) ?? gainzSymbol(DEFAULT_GAINZ_SYMBOL) ?? GAINZ_SYMBOLS[0];
   const interval = gainzInterval(intervalId);
-  const strategy = getGainzStrategy(strategyId);
+  const strategy = resolveGainzStrategy(strategyId);
   const indicator = useMemo(() => {
-    const active = getGainzStrategy(strategyId);
+    const active = resolveGainzStrategy(strategyId);
     return active ? computeGainzIndicators(bars, active) : null;
   }, [bars, strategyId]);
   const signals = indicator?.signals ?? [];
   const lastSignal = signals.length > 0 ? signals[signals.length - 1] : null;
+  // Publish the latest GainzAlgo buy/sell signal so the terminal's auto-trade
+  // loop can adopt it when GainzAlgo auto-trade is enabled.
+  useEffect(() => {
+    if (!strategy || !lastSignal) {
+      setGainzAutoSignal(null);
+      return;
+    }
+    setGainzAutoSignal({
+      direction: lastSignal.direction === "buy" ? "BUY" : "SELL",
+      confidence: 85,
+      time: lastSignal.time,
+    });
+  }, [strategy, lastSignal]);
   const last = bars.length > 0 ? bars[bars.length - 1] : null;
   const prev = bars.length > 1 ? bars[bars.length - 2] : null;
   const change = last && prev ? last.close - prev.close : 0;
@@ -229,9 +251,9 @@ export function GainzChartCard({
                 className="h-8 w-full min-w-0 rounded-md border border-border bg-card px-2 text-xs font-semibold tracking-normal text-foreground outline-none transition-colors focus:border-amber-400/60 sm:w-[210px]"
               >
                 <option value="off">Off</option>
-                {GAINZ_STRATEGIES.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
+                {plugins.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
                   </option>
                 ))}
               </select>
@@ -270,6 +292,67 @@ export function GainzChartCard({
             candles.
           </div>
         )}
+
+        {/* Plugin upload — external indicator plugins delivered as ZIP files. */}
+        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+          <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-2.5 py-1.5 text-xs font-semibold text-foreground transition-colors hover:bg-accent">
+            <input
+              type="file"
+              accept=".zip,application/zip"
+              className="hidden"
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                  await install(file);
+                } catch (err) {
+                  window.alert(
+                    err instanceof Error ? err.message : "Upload failed.",
+                  );
+                } finally {
+                  e.target.value = "";
+                }
+              }}
+            />
+            Upload indicator (ZIP)
+          </label>
+          {onToggleAutoTrade && (
+            <button
+              type="button"
+              onClick={onToggleAutoTrade}
+              className={`rounded-md border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                autoTradeEnabled
+                  ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300"
+                  : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
+              }`}
+            >
+              Auto-trade {autoTradeEnabled ? "ON" : "OFF"}
+            </button>
+          )}
+          {plugins.length === 0 ? (
+            <span className="text-muted-foreground">
+              No external indicator plugins installed. Upload a ZIP to enable
+              buy/sell signals.
+            </span>
+          ) : (
+            plugins.map((p) => (
+              <span
+                key={p.id}
+                className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-[10px] font-semibold text-foreground"
+              >
+                {p.name}
+                <button
+                  type="button"
+                  aria-label={`Remove ${p.name}`}
+                  onClick={() => uninstall(p.id)}
+                  className="text-muted-foreground hover:text-rose-400"
+                >
+                  ×
+                </button>
+              </span>
+            ))
+          )}
+        </div>
 
         {/* Chart */}
         <div className="overflow-hidden rounded-xl border border-border/60 bg-gradient-to-b from-black/20 to-transparent p-1">

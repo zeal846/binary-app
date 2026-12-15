@@ -151,6 +151,11 @@ export function useTerminalSettings({
     DEFAULT_SETTINGS.quantoraAutoEnabled,
   );
   const quantoraAutoRef = useRef<boolean>(DEFAULT_SETTINGS.quantoraAutoEnabled);
+  // GainzAlgo auto-trade — buy/sell signals from GainzAlgo charts drive entries.
+  const [gainzalgoAutoEnabled, setGainzalgoAutoEnabled] = useState<boolean>(
+    DEFAULT_SETTINGS.gainzalgoAutoEnabled,
+  );
+  const gainzalgoAutoRef = useRef<boolean>(DEFAULT_SETTINGS.gainzalgoAutoEnabled);
   // Reset-today anchor: when > 0, today's P&L / order-budget window starts here.
   const [sessionStartAt, setSessionStartAt] = useState(0);
   const [dailyTarget, setDailyTarget] = useState<number>(
@@ -203,6 +208,9 @@ export function useTerminalSettings({
   useEffect(() => {
     quantoraAutoRef.current = quantoraAutoEnabled;
   }, [quantoraAutoEnabled]);
+  useEffect(() => {
+    gainzalgoAutoRef.current = gainzalgoAutoEnabled;
+  }, [gainzalgoAutoEnabled]);
   useEffect(() => {
     reminderDelayByBrokerRef.current = reminderDelayByBroker;
   }, [reminderDelayByBroker]);
@@ -504,6 +512,17 @@ export function useTerminalSettings({
     );
   }, [persist]);
 
+  const toggleGainzalgoAuto = useCallback(() => {
+    const next = !gainzalgoAutoRef.current;
+    setGainzalgoAutoEnabled(next);
+    persist({ gainzalgoAutoEnabled: next });
+    toast(
+      next
+        ? "GainzAlgo auto-trade on — buy/sell signals from GainzAlgo charts drive entries."
+        : "GainzAlgo auto-trade off — the 17-agent board places the bot's entries.",
+    );
+  }, [persist]);
+
   const toggleConfidenceGuide = useCallback(() => {
     const next = !confidenceGuideEnabled;
     setConfidenceGuideEnabled(next);
@@ -612,6 +631,10 @@ export function useTerminalSettings({
     setQuantoraAutoEnabled,
     quantoraAutoRef,
     toggleQuantoraAuto,
+    gainzalgoAutoEnabled,
+    setGainzalgoAutoEnabled,
+    gainzalgoAutoRef,
+    toggleGainzalgoAuto,
     changeDailyTarget,
     changeDailyStop,
     resetToday,

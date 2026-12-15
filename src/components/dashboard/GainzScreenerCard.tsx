@@ -7,6 +7,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useGainzScreener } from "@/hooks/use-gainzalgo-screener";
+import { useGainzPlugins } from "@/hooks/use-gainzalgo-plugins";
 import { formatGainzPrice as fmt } from "@/lib/gainzalgo";
 import {
   DEFAULT_GAINZ_SCREENER_TIMEFRAMES,
@@ -17,14 +18,14 @@ import {
   type GainzScreenerTimeframeId,
   type GainzScreenerWindowId,
 } from "@/lib/gainzalgo-screener";
-import { GAINZ_STRATEGIES } from "@/lib/gainzalgo-indicators";
+
 import {
   AlertTriangle,
   Loader2,
   RefreshCw,
   Search,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 const SORT_OPTIONS = [
   { id: "newest", label: "Newest" },
@@ -43,9 +44,16 @@ export function GainzScreenerCard({
   onSelectSignal,
 }: GainzScreenerCardProps) {
   const [windowId, setWindowId] = useState<GainzScreenerWindowId>("24h");
-  const [tiers, setTiers] = useState<string[]>(() =>
-    GAINZ_STRATEGIES.map((s) => s.id),
-  );
+  const { plugins } = useGainzPlugins();
+  const [tiers, setTiers] = useState<string[]>([]);
+  // Default to every installed plugin once plugins load.
+  const syncedRef = useRef(false);
+  useEffect(() => {
+    if (!syncedRef.current && plugins.length > 0 && tiers.length === 0) {
+      syncedRef.current = true;
+      setTiers(plugins.map((p) => p.id));
+    }
+  }, [plugins, tiers.length]);
   const [timeframes, setTimeframes] = useState<GainzScreenerTimeframeId[]>(() =>
     [...DEFAULT_GAINZ_SCREENER_TIMEFRAMES],
   );
@@ -255,25 +263,32 @@ export function GainzScreenerCard({
             data-testid="gainz-screener-tiers"
             className="flex flex-wrap gap-1.5"
           >
-            {GAINZ_STRATEGIES.map((s) => {
-              const active = tiers.includes(s.id);
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  data-testid={`gainz-screener-tier-${s.id}`}
-                  aria-pressed={active}
-                  onClick={() => toggleTier(s.id)}
-                  className={`rounded-md border px-2 py-1 text-[10px] font-bold tracking-wide transition-colors ${
-                    active
-                      ? "border-sky-400/40 bg-sky-400/10 text-sky-300"
-                      : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
-                  }`}
-                >
-                  {s.name}
-                </button>
-              );
-            })}
+            {plugins.length === 0 ? (
+              <span className="text-[10px] text-muted-foreground">
+                No external indicator plugins installed. Upload a ZIP in the
+                chart above to add tiers.
+              </span>
+            ) : (
+              plugins.map((p) => {
+                const active = tiers.includes(p.id);
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    data-testid={`gainz-screener-tier-${p.id}`}
+                    aria-pressed={active}
+                    onClick={() => toggleTier(p.id)}
+                    className={`rounded-md border px-2 py-1 text-[10px] font-bold tracking-wide transition-colors ${
+                      active
+                        ? "border-sky-400/40 bg-sky-400/10 text-sky-300"
+                        : "border-border bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
+                    }`}
+                  >
+                    {p.name}
+                  </button>
+                );
+              })
+            )}
           </div>
         </div>
 

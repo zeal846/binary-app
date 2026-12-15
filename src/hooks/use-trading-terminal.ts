@@ -37,6 +37,7 @@ import type {
 import { LIVE_QUOTE_STALE_MS } from "@/lib/market";
 import { SimulatedMarket } from "@/lib/market";
 import type { LiveFeed, MarketFeed } from "@/lib/market";
+import { getGainzAutoSignal } from "@/lib/gainzalgo-auto";
 import {
   adaptiveMaxDissent,
   adaptiveMinPayout,
@@ -498,6 +499,10 @@ export function useTradingTerminal() {
     setQuantoraAutoEnabled,
     toggleQuantoraAuto,
     quantoraAutoRef,
+    gainzalgoAutoEnabled,
+    setGainzalgoAutoEnabled,
+    toggleGainzalgoAuto,
+    gainzalgoAutoRef,
     reminderDelayMinutes,
     reminderDelayByBroker,
     setReminderDelayMinutes,
@@ -1074,9 +1079,12 @@ export function useTradingTerminal() {
     if (typeof settingsDoc.pullbackEntryEnabled === "boolean") {
       setPullbackEntryEnabled(settingsDoc.pullbackEntryEnabled);
     }
-    if (typeof settingsDoc.quantoraAutoEnabled === "boolean") {
-      setQuantoraAutoEnabled(settingsDoc.quantoraAutoEnabled);
-    }
+          if (typeof settingsDoc.quantoraAutoEnabled === "boolean") {
+        setQuantoraAutoEnabled(settingsDoc.quantoraAutoEnabled);
+      }
+      if (typeof settingsDoc.gainzalgoAutoEnabled === "boolean") {
+        setGainzalgoAutoEnabled(settingsDoc.gainzalgoAutoEnabled);
+      }
     // Hydrate per-broker reminder-delay memory.
     const clampedReminderByBroker: Record<string, number> = {};
     if (
@@ -1115,6 +1123,7 @@ export function useTradingTerminal() {
     setAlertsEnabled,
     setConfidenceGate,
     setQuantoraAutoEnabled,
+    setGainzalgoAutoEnabled,
     setDailyOrderLimit,
     setDailyStop,
     setDailyTarget,
@@ -1777,6 +1786,21 @@ export function useTradingTerminal() {
           dissent: 0,
           agents: [
             { name: "QUANTORA", vote: q.direction, confidence: q.confidence },
+          ],
+        };
+      }
+      // GainzAlgo auto-trade — buy/sell signals detected on the GainzAlgo
+      // charts drive entries when ON. Uses the last published GainzAlgo
+      // signal (from the chart) as the entry source.
+      if (gainzalgoAutoRef.current) {
+        const g = getGainzAutoSignal();
+        if (!g || (g.direction !== "BUY" && g.direction !== "SELL")) return;
+        sig = {
+          direction: g.direction,
+          consensus: g.confidence,
+          dissent: 0,
+          agents: [
+            { name: "GAINZALGO", vote: g.direction, confidence: g.confidence },
           ],
         };
       }
@@ -2580,6 +2604,8 @@ export function useTradingTerminal() {
     quantora: quantoraState,
     quantoraAutoEnabled,
     toggleQuantoraAuto,
+    gainzalgoAutoEnabled,
+    toggleGainzalgoAuto,
     // OFF hides a limit that was armed before the switch flipped.
     pullback: running && pullbackEntryEnabled ? pullbackState : null,
     resetToday,

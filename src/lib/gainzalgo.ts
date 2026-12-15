@@ -23,6 +23,8 @@ export function gainzInterval(id: GainzIntervalId) {
   return GAINZ_INTERVALS.find((i) => i.id === id) ?? GAINZ_INTERVALS[0];
 }
 
+export type GainzAssetClass = "crypto" | "forex" | "stock";
+
 export interface GainzSymbol {
   /** Symbol requested from the GainzAlgo UDF feed. */
   symbol: string;
@@ -31,6 +33,8 @@ export interface GainzSymbol {
   label: string;
   /** Display decimals for prices on this market. */
   decimals: number;
+  /** Asset class used by the screener filters. */
+  assetClass?: GainzAssetClass;
 }
 
 /** Terminal pairs mapped onto the real markets GainzAlgo quotes. */
@@ -40,11 +44,22 @@ export const GAINZ_SYMBOLS: readonly GainzSymbol[] = [
   { symbol: "GBP/USD", pair: "GBP/USD OTC", label: "GBP/USD", decimals: 5 },
   { symbol: "USD/JPY", pair: "USD/JPY OTC", label: "USD/JPY", decimals: 3 },
   { symbol: "AUD/USD", pair: "AUD/USD OTC", label: "AUD/USD", decimals: 5 },
-  { symbol: "BTC/USD", pair: "Bitcoin OTC", label: "Bitcoin · BTC/USD", decimals: 2 },
-  { symbol: "ETH/USD", pair: "Ether OTC", label: "Ether · ETH/USD", decimals: 2 },
+  { symbol: "BTC/USD", pair: "Bitcoin OTC", label: "Bitcoin · BTC/USD", decimals: 2, assetClass: "crypto" },
+  { symbol: "ETH/USD", pair: "Ether OTC", label: "Ether · ETH/USD", decimals: 2, assetClass: "crypto" },
   { symbol: "EUR/GBP", pair: "EUR/GBP OTC", label: "EUR/GBP", decimals: 5 },
   { symbol: "USD/CAD", pair: "USD/CAD OTC", label: "USD/CAD", decimals: 5 },
-  { symbol: "XAG/USD", pair: "Silver OTC", label: "Silver · XAG/USD", decimals: 3 },
+  { symbol: "XAG/USD", pair: "Silver OTC", label: "Silver · XAG/USD", decimals: 3, assetClass: "forex" },
+  // 10 profitable large-cap stocks quoted by the GainzAlgo feed.
+  { symbol: "NVDA", pair: "NVDA", label: "Nvidia · NVDA", decimals: 2, assetClass: "stock" },
+  { symbol: "AAPL", pair: "AAPL", label: "Apple · AAPL", decimals: 2, assetClass: "stock" },
+  { symbol: "MSFT", pair: "MSFT", label: "Microsoft · MSFT", decimals: 2, assetClass: "stock" },
+  { symbol: "AMZN", pair: "AMZN", label: "Amazon · AMZN", decimals: 2, assetClass: "stock" },
+  { symbol: "META", pair: "META", label: "Meta · META", decimals: 2, assetClass: "stock" },
+  { symbol: "TSLA", pair: "TSLA", label: "Tesla · TSLA", decimals: 2, assetClass: "stock" },
+  { symbol: "AMD", pair: "AMD", label: "AMD · AMD", decimals: 2, assetClass: "stock" },
+  { symbol: "GOOGL", pair: "GOOGL", label: "Alphabet · GOOGL", decimals: 2, assetClass: "stock" },
+  { symbol: "JPM", pair: "JPM", label: "JPMorgan · JPM", decimals: 2, assetClass: "stock" },
+  { symbol: "NFLX", pair: "NFLX", label: "Netflix · NFLX", decimals: 2, assetClass: "stock" },
 ];
 
 export const DEFAULT_GAINZ_SYMBOL = "XAU/USD";

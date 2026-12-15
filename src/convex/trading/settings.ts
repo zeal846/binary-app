@@ -69,6 +69,7 @@ export const upsert = mutation({
     ),
     pullbackEntryEnabled: v.optional(v.boolean()),
     quantoraAutoEnabled: v.optional(v.boolean()),
+    gainzalgoAutoEnabled: v.optional(v.boolean()),
     sessionStartAt: v.optional(v.number()),
     dailyTarget: v.optional(v.number()),
     dailyStop: v.optional(v.number()),
@@ -157,6 +158,8 @@ export const upsert = mutation({
           patch.pullbackEntryEnabled ?? DEFAULT_SETTINGS.pullbackEntryEnabled,
         quantoraAutoEnabled:
           patch.quantoraAutoEnabled ?? DEFAULT_SETTINGS.quantoraAutoEnabled,
+        gainzalgoAutoEnabled:
+          patch.gainzalgoAutoEnabled ?? DEFAULT_SETTINGS.gainzalgoAutoEnabled,
         sessionStartAt: patch.sessionStartAt,
         dailyTarget: patch.dailyTarget ?? DEFAULT_SETTINGS.dailyTarget,
         dailyStop: patch.dailyStop ?? DEFAULT_SETTINGS.dailyStop,
@@ -205,6 +208,7 @@ export const upsert = mutation({
       spikeVolThreshold?: number;
       pullbackEntryEnabled?: boolean;
       quantoraAutoEnabled?: boolean;
+      gainzalgoAutoEnabled?: boolean;
       sessionStartAt?: number;
       dailyTarget?: number;
       dailyStop?: number;
@@ -272,6 +276,9 @@ export const upsert = mutation({
     }
     if (patch.quantoraAutoEnabled !== undefined) {
       update.quantoraAutoEnabled = patch.quantoraAutoEnabled;
+    }
+    if (patch.gainzalgoAutoEnabled !== undefined) {
+      update.gainzalgoAutoEnabled = patch.gainzalgoAutoEnabled;
     }
     if (patch.sessionStartAt !== undefined) update.sessionStartAt = patch.sessionStartAt;
     if (patch.dailyTarget !== undefined) update.dailyTarget = patch.dailyTarget;

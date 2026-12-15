@@ -74,6 +74,7 @@ export const DEFAULT_GAINZ_SCREENER_TIMEFRAMES: GainzScreenerTimeframeId[] = [
 export type GainzScreenerAssetClass = "crypto" | "forex" | "stock";
 
 export function gainzScreenerAssetClass(symbol: GainzSymbol): GainzScreenerAssetClass {
+  if (symbol.assetClass) return symbol.assetClass;
   if (symbol.symbol === "BTC/USD" || symbol.symbol === "ETH/USD") return "crypto";
   return "forex";
 }

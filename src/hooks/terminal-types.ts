@@ -124,6 +124,8 @@ export interface SettingsPatch {
   pullbackEntryEnabled?: boolean;
   /** Quantora auto-trade — the app's own Rise/Fall engine is the entry source. */
   quantoraAutoEnabled?: boolean;
+  /** GainzAlgo auto-trade — buy/sell signals from GainzAlgo charts drive entries. */
+  gainzalgoAutoEnabled?: boolean;
   sessionStartAt?: number;
   dailyTarget?: number;
   dailyStop?: number;

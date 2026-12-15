@@ -147,6 +147,7 @@ const schema = defineSchema(
       ), // minimum NLP band the machine may execute (low 70 / medium 90 / highest 95)
       pullbackEntryEnabled: v.optional(v.boolean()), // pullback entry — 0.5× retrace limit on 60–300 s expiries (OFF = direct fill at the trigger close)
       quantoraAutoEnabled: v.optional(v.boolean()), // Quantora auto-trade — the app's own Rise/Fall engine is the entry source when ON
+      gainzalgoAutoEnabled: v.optional(v.boolean()), // GainzAlgo auto-trade — buy/sell signals from GainzAlgo charts drive entries when ON
       sessionStartAt: v.optional(v.number()), // reset-today anchor — P&L/orders window starts here
       dailyTarget: v.optional(v.number()), // USD — pause bot when session P&L reaches this (0 = off)
       dailyStop: v.optional(v.number()), // USD — pause bot when session P&L hits −this (0 = off)

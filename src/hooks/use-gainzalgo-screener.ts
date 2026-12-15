@@ -6,8 +6,8 @@ import {
 } from "@/lib/gainzalgo";
 import {
   computeGainzIndicators,
-  getGainzStrategy,
 } from "@/lib/gainzalgo-indicators";
+import { resolveGainzStrategy } from "@/lib/gainzalgo-plugins";
 import {
   gainzScreenerAssetClass,
   gainzScreenerTimeframe,
@@ -91,8 +91,8 @@ export function useGainzScreener(params: GainzScreenerParams): GainzScreenerStat
         const tfMeta = gainzScreenerTimeframe(tf);
         try {
           const countback = Math.min(
-            5000,
-            Math.ceil(win.seconds / tfMeta.seconds) + 200,
+            1000,
+            Math.ceil(win.seconds / tfMeta.seconds) + 50,
           );
           const cacheKey = `${symbol.symbol}:${tfMeta.resolution}`;
           const cached = cacheRef.current.get(cacheKey);
@@ -122,7 +122,7 @@ export function useGainzScreener(params: GainzScreenerParams): GainzScreenerStat
           const last = bars.length > 0 ? bars[bars.length - 1] : null;
           if (last) {
             for (const tierId of tiers) {
-              const strategy = getGainzStrategy(tierId);
+              const strategy = resolveGainzStrategy(tierId);
               if (!strategy) continue;
               const { signals } = computeGainzIndicators(bars, strategy);
               for (const sig of signals) {
@@ -171,7 +171,7 @@ export function useGainzScreener(params: GainzScreenerParams): GainzScreenerStat
         )
       : allRows;
 
-    setRows(sortGainzScreenerRows(filtered, p.sort));
+    setRows(sortGainzScreenerRows(filtered, p.sort).slice(0, 200));
     setStatus("ready");
   }, []);
 

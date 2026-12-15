@@ -379,6 +379,7 @@ export const DEFAULT_SETTINGS = {
   boosterMinBand: "medium" as const, // minimum NLP band the machine may execute (low 70 / medium 90 / highest 95)
   pullbackEntryEnabled: true, // Pullback entry — 60–300 s entries wait for a 0.5× retrace instead of chasing the trigger close
   quantoraAutoEnabled: false, // Quantora auto-trade — the app's own Rise/Fall engine places the bot's entries when ON
+  gainzalgoAutoEnabled: false, // GainzAlgo auto-trade — buy/sell signals from GainzAlgo charts drive entries when ON
   reminderDelayMinutes: 30, // unconfirmed routed-ticket email reminder delay (5–1440 min)
   autoRoute: false, // auto-route every execution to the broker ticket ledger when placed
 };

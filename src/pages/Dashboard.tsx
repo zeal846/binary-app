@@ -91,7 +91,12 @@ export default function Dashboard() {
         data-testid="gainzalgo-charts"
         className="mx-auto max-w-[1600px] px-4 pt-4"
       >
-        <GainzChartCard defaultPair={t.pair ?? undefined} focus={gainzFocus} />
+        <GainzChartCard
+          defaultPair={t.pair ?? undefined}
+          focus={gainzFocus}
+          autoTradeEnabled={t.gainzalgoAutoEnabled}
+          onToggleAutoTrade={t.toggleGainzalgoAuto}
+        />
       </section>
 
       {/* GainzAlgo signal screener — real signals on closed bars across the
