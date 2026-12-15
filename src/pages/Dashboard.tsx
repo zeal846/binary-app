@@ -121,18 +121,41 @@ export default function Dashboard() {
           </div>
         </div>
 
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="order-2 min-w-0 lg:order-none">
-            <TradePanel t={t} />
-          </div>
-          <div className="order-4 min-w-0 lg:order-none">
-            <AgentsCard t={t} />
-          </div>
-          <div className="order-7 min-w-0 lg:order-none">
-            <SignalLogCard t={t} />
-          </div>
+        {/* Trade panel — the only card in the right column now that the four
+            dashboards moved under Trade History. It follows the scroll on
+            wide screens so the column never leaves an empty gap, and it
+            scrolls inside itself when the viewport is shorter than the panel. */}
+        <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:self-start xl:[&>*]:max-h-[calc(100dvh-2rem)] xl:[&>*]:overflow-y-auto">
+          <TradePanel t={t} />
         </div>
       </main>
+
+      {/* Agent dissemble, signal log, execution pipeline and confidence guide
+          memory — directly under Trade History and spanning the full terminal
+          width, left edge to right edge. One column on phones, two columns on
+          md+; each pair shares a row height so the grid has no empty gaps. */}
+      <section
+        data-testid="history-dashboards"
+        className="mx-auto grid max-w-[1600px] grid-cols-1 gap-4 px-4 pb-4 md:grid-cols-2"
+      >
+        <div className="min-w-0 [&>*]:h-full">
+          <AgentsCard t={t} />
+        </div>
+        <div className="min-w-0 [&>*]:h-full">
+          <SignalLogCard t={t} />
+        </div>
+        <div className="min-w-0 [&>*]:h-full">
+          <PipelinePlayback
+            trades={settledTrades}
+            settingsDoc={t.settingsDoc ?? null}
+            speed={t.playbackSpeed}
+            onSpeedChange={t.changePlaybackSpeed}
+          />
+        </div>
+        <div className="min-w-0 [&>*]:h-full">
+          <GuideMemory settingsDoc={t.settingsDoc ?? null} />
+        </div>
+      </section>
 
       <BrokerConnectDialog
         open={brokerDialogOpen}
@@ -160,22 +183,6 @@ export default function Dashboard() {
           <MyAccessPanel />
         </section>
       )}
-
-      {/* Execution pipeline playback + guide memory — the same panels the
-          analytics page uses, embedded on the terminal. */}
-      <section className="mx-auto grid max-w-[1600px] gap-4 px-4 pb-4 xl:grid-cols-2">
-        <div className="min-w-0">
-          <PipelinePlayback
-            trades={settledTrades}
-            settingsDoc={t.settingsDoc ?? null}
-            speed={t.playbackSpeed}
-            onSpeedChange={t.changePlaybackSpeed}
-          />
-        </div>
-        <div className="min-w-0">
-          <GuideMemory settingsDoc={t.settingsDoc ?? null} />
-        </div>
-      </section>
 
       <footer className="mx-auto max-w-[1600px] px-4 pb-4 pt-2">
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/60 bg-card/50 px-4 py-3 text-[11px] text-muted-foreground">

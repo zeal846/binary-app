@@ -146,7 +146,7 @@ export function SignalLogCard({ t }: { t: TradingTerminal }) {
         </div>
       </CardHeader>
       {open && (
-        <CardContent className="max-h-72 overflow-y-auto p-2">
+        <CardContent className="max-h-72 overflow-y-auto p-2 md:max-h-[32rem]">
           {view === "guards" ? (
             t.guardLog.length === 0 ? (
               <p className="px-2 py-6 text-center text-xs text-muted-foreground">

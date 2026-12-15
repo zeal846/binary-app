@@ -180,10 +180,12 @@ export function PipelinePlayback({
       </CardHeader>
       <CardContent className="flex flex-col gap-3">
         {recent.length === 0 ? (
-          <p className="py-6 text-center text-xs text-muted-foreground/70">
-            No settled trades yet — replay starts once the machine settles its
-            first Gold OTC trade.
-          </p>
+          <div className="flex flex-1 items-center justify-center py-6">
+            <p className="text-center text-xs text-muted-foreground/70">
+              No settled trades yet — replay starts once the machine settles
+              its first Gold OTC trade.
+            </p>
+          </div>
         ) : (
           <>
             {/* Pipeline stages — replayed live for the current trade */}
