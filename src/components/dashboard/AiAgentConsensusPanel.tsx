@@ -26,6 +26,8 @@ export function AiAgentConsensusPanel({ t }: { t: TradingTerminal }) {
 
   // Fill height of the diamond (0-100%).
   const fillPct = Math.max(0, Math.min(100, strength));
+  // BUY fills from the top, SELL from the bottom; HOLD stays empty.
+  const fillY = buy ? 0 : 100 - fillPct;
 
   return (
     <Card data-testid="ai-agent-consensus-panel" className="border-amber-500/30 shadow-none bg-amber-500/[0.03]">
@@ -76,10 +78,10 @@ export function AiAgentConsensusPanel({ t }: { t: TradingTerminal }) {
                   <polygon points="50,4 96,50 50,96 4,50" />
                 </clipPath>
               </defs>
-              {/* Fill bar growing upward from bottom */}
+              {/* Fill bar: BUY fills from the top, SELL from the bottom */}
               <rect
                 x={0}
-                y={100 - fillPct}
+                y={fillY}
                 width={100}
                 height={fillPct}
                 fill={fill}

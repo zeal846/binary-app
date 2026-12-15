@@ -107,4 +107,68 @@ describe("AiAgentConsensusPanel", () => {
     expect(screen.getByText("HOLD", { selector: "span" })).toBeInTheDocument();
     expect(screen.getByText("dissent too high")).toBeInTheDocument();
   });
+
+  it("fills the diamond from the top for BUY and from the bottom for SELL", () => {
+    const buyTerminal = stubTerminal({
+      botResults: {
+        AI_AGENT: {
+          botId: "AI_AGENT",
+          direction: "BUY",
+          confidence: 60,
+          winRate: 70,
+          totalTrades: 5,
+          wins: 3,
+          losses: 2,
+          gateOn: true,
+          gateCleared: true,
+          winRateCleared: true,
+          source: "agent-consensus",
+          at: Date.now(),
+        },
+      } as unknown as TradingTerminal["botResults"],
+    });
+
+    const { container: buyContainer } = render(
+      <AiAgentConsensusPanel t={buyTerminal} />,
+    );
+    const buyRect = buyContainer.querySelector('rect[fill-opacity="0.35"]');
+    expect(buyRect).not.toBeNull();
+    expect(buyRect?.getAttribute("y")).toBe("0");
+    expect(buyRect?.getAttribute("height")).toBe("60");
+
+    const sellTerminal = stubTerminal({
+      botResults: {
+        AI_AGENT: {
+          botId: "AI_AGENT",
+          direction: "SELL",
+          confidence: 60,
+          winRate: 70,
+          totalTrades: 5,
+          wins: 3,
+          losses: 2,
+          gateOn: true,
+          gateCleared: false,
+          winRateCleared: true,
+          source: "agent-consensus",
+          at: Date.now(),
+        },
+      } as unknown as TradingTerminal["botResults"],
+    });
+
+    const { container: sellContainer } = render(
+      <AiAgentConsensusPanel t={sellTerminal} />,
+    );
+    const sellRect = sellContainer.querySelector('rect[fill-opacity="0.35"]');
+    expect(sellRect).not.toBeNull();
+    expect(sellRect?.getAttribute("y")).toBe("40");
+    expect(sellRect?.getAttribute("height")).toBe("60");
+
+    const holdTerminal = stubTerminal();
+    const { container: holdContainer } = render(
+      <AiAgentConsensusPanel t={holdTerminal} />,
+    );
+    const holdRect = holdContainer.querySelector('rect[fill-opacity="0.35"]');
+    expect(holdRect).not.toBeNull();
+    expect(holdRect?.getAttribute("height")).toBe("0");
+  });
 });
