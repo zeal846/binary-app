@@ -96,5 +96,25 @@ export default defineConfig({
     hmr: {
       overlay: false,
     },
+    // GainzAlgo public UDF feed — proxied same-origin because the upstream
+    // feed sends no CORS headers. Production uses the same path in worker.js.
+    proxy: {
+      "/api/gz": {
+        target: "https://gainzalgo.com",
+        changeOrigin: true,
+        secure: true,
+        rewrite: (p) => p.replace(/^\/api\/gz/, "/api/charts/udf"),
+      },
+    },
+  },
+  preview: {
+    proxy: {
+      "/api/gz": {
+        target: "https://gainzalgo.com",
+        changeOrigin: true,
+        secure: true,
+        rewrite: (p) => p.replace(/^\/api\/gz/, "/api/charts/udf"),
+      },
+    },
   },
 });

@@ -4,6 +4,8 @@ import { BrokerConnectDialog } from "@/components/brokers/BrokerConnectDialog";
 import { OperatorConsole } from "@/components/OperatorConsole";
 import { AlertDispatchCard } from "@/components/dashboard/AlertDispatchCard";
 import { DesktopDownloadsCard } from "@/components/dashboard/DesktopDownloadsCard";
+import { GainzChartCard, type GainzChartFocus } from "@/components/dashboard/GainzChartCard";
+import { GainzScreenerCard } from "@/components/dashboard/GainzScreenerCard";
 import { PoweredByShcs } from "@/components/PoweredByShcs";
 import { AccountStrip } from "@/components/dashboard/AccountStrip";
 import { ChartCard } from "@/components/dashboard/ChartCard";
@@ -21,6 +23,7 @@ import { TopBar } from "@/components/dashboard/TopBar";
 import { TradePanel } from "@/components/dashboard/TradePanel";
 import { api } from "@/convex/_generated/api";
 import { useTradingTerminal } from "@/hooks/use-trading-terminal";
+import type { GainzIntervalId } from "@/lib/gainzalgo";
 import { useQuery } from "convex/react";
 import { CircleDollarSign } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -33,6 +36,7 @@ import { useMemo, useState } from "react";
 export default function Dashboard() {
   const t = useTradingTerminal();
   const [brokerDialogOpen, setBrokerDialogOpen] = useState(false);
+  const [gainzFocus, setGainzFocus] = useState<GainzChartFocus | null>(null);
   const connections = useQuery(api.brokers.catalog) ?? [];
   const activeConnected =
     connections.find((c) => c.id === t.broker)?.status === "connected";
@@ -77,6 +81,51 @@ export default function Dashboard() {
       <section className="mx-auto grid max-w-[1600px] gap-4 px-4 pt-4 lg:grid-cols-2">
         <MarketSessionsCard t={t} />
         <NewsFilterCard t={t} />
+      </section>
+
+      {/* GainzAlgo live charts — a separate full-width terminal display backed
+          by the real GainzAlgo market feed (1m–1h timeframes, built-in
+          buy/sell indicator presets). The existing terminal cards stay as
+          they are. */}
+      <section
+        data-testid="gainzalgo-charts"
+        className="mx-auto max-w-[1600px] px-4 pt-4"
+      >
+        <GainzChartCard defaultPair={t.pair ?? undefined} focus={gainzFocus} />
+      </section>
+
+      {/* GainzAlgo signal screener — real signals on closed bars across the
+          GainzAlgo market feed, with every screener parameter (freshness,
+          tiers, timeframes, direction, market, search). Sits directly under
+          the GainzAlgo chart. */}
+      <section
+        data-testid="gainzalgo-screener"
+        className="mx-auto max-w-[1600px] px-4 pt-4"
+      >
+        <GainzScreenerCard
+          onSelectSignal={(row) => {
+            // Open the selected signal in the chart above when its timeframe
+            // is one of the chart's supported timeframes.
+            const supported = [
+              "1m",
+              "2m",
+              "3m",
+              "5m",
+              "10m",
+              "15m",
+              "30m",
+              "1h",
+            ];
+            setGainzFocus({
+              symbol: row.symbol,
+              intervalId: supported.includes(row.timeframe)
+                ? (row.timeframe as GainzIntervalId)
+                : undefined,
+              strategyId: row.tierId,
+              token: Date.now(),
+            });
+          }}
+        />
       </section>
 
       {/* Mobile-first ordering: chart → trade panel → consensus → agents →
