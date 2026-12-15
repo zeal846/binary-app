@@ -171,4 +171,25 @@ describe("AiAgentConsensusPanel", () => {
     expect(holdRect).not.toBeNull();
     expect(holdRect?.getAttribute("height")).toBe("0");
   });
+
+  it("gives each panel its own clipPath id", () => {
+    const { container } = render(
+      <>
+        <AiAgentConsensusPanel t={stubTerminal()} />
+        <AiAgentConsensusPanel t={stubTerminal()} />
+      </>,
+    );
+
+    const ids = Array.from(container.querySelectorAll("clipPath")).map((c) =>
+      c.getAttribute("id"),
+    );
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).not.toBe(ids[1]);
+
+    const rects = Array.from(
+      container.querySelectorAll('rect[fill-opacity="0.35"]'),
+    );
+    expect(rects[0]?.getAttribute("clip-path")).toBe(`url(#${ids[0]})`);
+    expect(rects[1]?.getAttribute("clip-path")).toBe(`url(#${ids[1]})`);
+  });
 });

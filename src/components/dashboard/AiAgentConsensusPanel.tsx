@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import type { TradingTerminal } from "@/hooks/use-trading-terminal";
 import { Bot, Minus, ArrowUpRight, ArrowDownRight } from "lucide-react";
@@ -10,6 +11,8 @@ import { Bot, Minus, ArrowUpRight, ArrowDownRight } from "lucide-react";
  * panel is the agent board's read, separate from the neural arch above.
  */
 export function AiAgentConsensusPanel({ t }: { t: TradingTerminal }) {
+  // Unique per-instance clip id so multiple panels never share one clipPath.
+  const clipId = `ai-agent-diamond-clip-${useId()}`;
   const bot = t.botResults?.["AI_AGENT"] ?? null;
   const sig = t.signal;
   const direction =
@@ -74,7 +77,7 @@ export function AiAgentConsensusPanel({ t }: { t: TradingTerminal }) {
               />
               {/* Fill clip region */}
               <defs>
-                <clipPath id="ai-agent-diamond-clip">
+                <clipPath id={clipId}>
                   <polygon points="50,4 96,50 50,96 4,50" />
                 </clipPath>
               </defs>
@@ -86,7 +89,7 @@ export function AiAgentConsensusPanel({ t }: { t: TradingTerminal }) {
                 height={fillPct}
                 fill={fill}
                 fillOpacity={0.35}
-                clipPath="url(#ai-agent-diamond-clip)"
+                clipPath={`url(#${clipId})`}
               />
               {/* Centre strength */}
               <text
