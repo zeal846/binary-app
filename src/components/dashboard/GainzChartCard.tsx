@@ -129,19 +129,45 @@ export function GainzChartCard({
   }, [bars, strategyId]);
   const signals = indicator?.signals ?? [];
   const lastSignal = signals.length > 0 ? signals[signals.length - 1] : null;
+  // Confidence from RSI extremity rather than a fixed constant: the further
+  // the RSI sits past the preset threshold, the stronger the read.
+  const gainzConfidence = useMemo(() => {
+    if (!strategy || !lastSignal || lastSignal.rsi == null) return 70;
+    const rsi = lastSignal.rsi;
+    if (lastSignal.direction === "buy") {
+      const distance = strategy.rsiThreshold - rsi;
+      return Math.round(Math.min(95, Math.max(55, 60 + distance * 1.5)));
+    }
+    const floor = 100 - strategy.rsiThreshold;
+    const distance = rsi - floor;
+    return Math.round(Math.min(95, Math.max(55, 60 + distance * 1.5)));
+  }, [strategy, lastSignal]);
   // Publish the latest GainzAlgo buy/sell signal so the terminal's auto-trade
-  // loop can adopt it when GainzAlgo auto-trade is enabled.
+  // loop can adopt it when GainzAlgo auto-trade is enabled. Only real
+  // signals from real candles are ever published.
   useEffect(() => {
-    if (!strategy || !lastSignal) {
+    if (!strategy || !lastSignal || status === "error" || status === "empty") {
       setGainzAutoSignal(null);
       return;
     }
     setGainzAutoSignal({
       direction: lastSignal.direction === "buy" ? "BUY" : "SELL",
-      confidence: 85,
+      confidence: gainzConfidence,
       time: lastSignal.time,
+      price: lastSignal.price,
+      rsi: lastSignal.rsi,
+      takeProfit: lastSignal.takeProfit,
+      stopLoss: lastSignal.stopLoss,
+      strategyId: strategy.id,
     });
-  }, [strategy, lastSignal]);
+  }, [strategy, lastSignal, status, gainzConfidence]);
+  // Clear any published signal when this chart unmounts so the terminal can
+  // never trade on a stale holder after the panel is gone.
+  useEffect(() => {
+    return () => {
+      setGainzAutoSignal(null);
+    };
+  }, []);
   const last = bars.length > 0 ? bars[bars.length - 1] : null;
   const prev = bars.length > 1 ? bars[bars.length - 2] : null;
   const change = last && prev ? last.close - prev.close : 0;

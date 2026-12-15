@@ -37,7 +37,10 @@ import type {
 import { LIVE_QUOTE_STALE_MS } from "@/lib/market";
 import { SimulatedMarket } from "@/lib/market";
 import type { LiveFeed, MarketFeed } from "@/lib/market";
-import { getGainzAutoSignal } from "@/lib/gainzalgo-auto";
+import {
+  getGainzAutoSignal,
+  setGainzAutoSignal,
+} from "@/lib/gainzalgo-auto";
 import {
   adaptiveMaxDissent,
   adaptiveMinPayout,
@@ -397,6 +400,9 @@ export function useTradingTerminal() {
   const syncedRef = useRef(false);
   const ordersTodayRef = useRef(0);
   const signalRef = useRef<Signal | null>(null);
+  // Tracks the last GainzAlgo signal time already adopted for an auto trade,
+  // so the same published signal never fires more than once.
+  const adoptedGainzSignalTimeRef = useRef<number | null>(null);
   // Latest agent vote board — stored so the per-agent display can compute
   // composite scores (win rate × confidence) without re-running recompute.
   const boardRef = useRef<AgentVote[]>([]);
@@ -1795,6 +1801,15 @@ export function useTradingTerminal() {
       if (gainzalgoAutoRef.current) {
         const g = getGainzAutoSignal();
         if (!g || (g.direction !== "BUY" && g.direction !== "SELL")) return;
+        // Drop stale signals — never trade on a chart signal that stopped
+        // updating (older than 10 minutes).
+        if (Date.now() - g.time * 1000 > 10 * 60 * 1000) {
+          setGainzAutoSignal(null);
+          return;
+        }
+        // Never fire twice on the same published signal.
+        if (adoptedGainzSignalTimeRef.current === g.time) return;
+        adoptedGainzSignalTimeRef.current = g.time;
         sig = {
           direction: g.direction,
           consensus: g.confidence,

@@ -6,7 +6,14 @@
 export interface GainzAutoSignal {
   direction: "BUY" | "SELL";
   confidence: number;
+  /** Candle open time of the signal in Unix seconds. */
   time: number;
+  price?: number;
+  rsi?: number | null;
+  takeProfit?: number | null;
+  stopLoss?: number | null;
+  /** Strategy/plugin id that produced the signal. */
+  strategyId?: string;
 }
 
 let current: GainzAutoSignal | null = null;
@@ -17,4 +24,10 @@ export function setGainzAutoSignal(signal: GainzAutoSignal | null): void {
 
 export function getGainzAutoSignal(): GainzAutoSignal | null {
   return current;
+}
+
+/** True when the held signal is older than `maxAgeMs` milliseconds. */
+export function isGainzAutoSignalStale(maxAgeMs: number): boolean {
+  if (!current) return true;
+  return Date.now() - current.time * 1000 > maxAgeMs;
 }
